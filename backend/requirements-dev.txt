@@ -1,6 +1,3 @@
-# Optional local Streamlit UI and evaluation dependencies.
+# Local-only dependency for extracting uploaded documents before indexing.
 -r requirements.txt
-streamlit
-langchain-openai
-langsmith
-openevals
+docling

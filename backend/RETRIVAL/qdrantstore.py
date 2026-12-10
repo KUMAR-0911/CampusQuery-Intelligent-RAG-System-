@@ -35,7 +35,7 @@ if _BACKEND_DIR not in sys.path:
 
 from config import RetrievalConfig
 from langchain_core.documents import Document
-from RETRIVAL.embedding import SentenceTransformerEmbedder
+from RETRIVAL.embedding import HuggingFaceInferenceEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class QdrantVectorStore:
     def __init__(
         self,
         config: RetrievalConfig,
-        embedder: SentenceTransformerEmbedder | None = None,
+        embedder: HuggingFaceInferenceEmbedder | None = None,
         client: Any | None = None,
     ) -> None:
         """Initialize the embedder and Qdrant client."""
@@ -59,7 +59,7 @@ class QdrantVectorStore:
         self._hybrid_retriever: Any | None = None
         self._hybrid_retriever_lock = RLock()
         self.embedder = (
-            embedder if embedder is not None else SentenceTransformerEmbedder(config)
+            embedder if embedder is not None else HuggingFaceInferenceEmbedder(config)
         )
         self.client = client if client is not None else self._create_client(config)
         logger.info("Initialized Qdrant vector store for %s", config.qdrant_collection)

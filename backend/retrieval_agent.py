@@ -13,7 +13,7 @@ HOW THE RAG ANSWER IS BUILT
 CONFIGURATION
 ─────────────
   GROQ_API_KEY  — Your Groq API key (set in .env).
-  GROQ_MODEL    — Which model to use (default: llama-3.3-70b-versatile).
+  GROQ_MODEL    — Which model to use (default: openai/gpt-oss-20b).
 """
 
 from __future__ import annotations

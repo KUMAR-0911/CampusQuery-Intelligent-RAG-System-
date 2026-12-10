@@ -1,4 +1,4 @@
-"""Hugging Face Inference API client for BGE reranking."""
+"""Hugging Face Inference API client for hosted text ranking."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class HuggingFaceReranker:
-    """Score query/chunk pairs with the HF Inference text-classification task."""
+    """Score candidate passages with the HF Inference text-ranking task."""
 
     def __init__(
         self,
@@ -48,17 +48,10 @@ class HuggingFaceReranker:
             return []
 
         payload = {
-            "inputs": [
-                {
-                    "text": query,
-                    "text_pair": str(chunk.get("text", "")),
-                }
-                for chunk in chunks
-            ],
-            "parameters": {
-                "function_to_apply": "none",
-                "top_k": 1,
-            },
+            "inputs": {
+                "query": query,
+                "texts": [str(chunk.get("text", "")) for chunk in chunks],
+            }
         }
 
         for attempt in range(self.max_retries + 1):
@@ -112,20 +105,30 @@ class HuggingFaceReranker:
     @staticmethod
     def _extract_scores(payload: Any, expected_count: int) -> list[float]:
         """Validate and extract one reranker score per input pair."""
+        if isinstance(payload, dict) and isinstance(payload.get("scores"), list):
+            payload = payload["scores"]
         if not isinstance(payload, list) or len(payload) != expected_count:
             raise ValueError("HF reranker returned an unexpected result shape.")
 
-        scores: list[float] = []
-        for item in payload:
+        scores: list[float | None] = [None] * expected_count
+        for position, item in enumerate(payload):
             if isinstance(item, list):
                 if not item:
                     raise ValueError("HF reranker returned an empty score list.")
                 item = max(item, key=lambda value: float(value["score"]))
-            if not isinstance(item, dict) or "score" not in item:
-                raise ValueError("HF reranker result is missing its score.")
-
-            score = float(item["score"])
+            index = position
+            if isinstance(item, dict):
+                if "score" not in item:
+                    raise ValueError("HF reranker result is missing its score.")
+                index = int(item.get("index", position))
+                score = float(item["score"])
+            else:
+                score = float(item)
+            if index < 0 or index >= expected_count or scores[index] is not None:
+                raise ValueError("HF reranker returned invalid result indexes.")
             if not math.isfinite(score):
                 raise ValueError("HF reranker returned a non-finite score.")
-            scores.append(score)
-        return scores
+            scores[index] = score
+        if any(score is None for score in scores):
+            raise ValueError("HF reranker did not return a score for every chunk.")
+        return [float(score) for score in scores]

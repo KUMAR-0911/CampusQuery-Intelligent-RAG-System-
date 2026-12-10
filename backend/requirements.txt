@@ -4,15 +4,11 @@
 #  Install with:  pip install -r requirements.txt
 # ─────────────────────────────────────────────────────────────
 
-# ── Document extraction ─────────────────────────────────────
-docling                    # IBM's deep-learning document parser (PDF, DOCX, …)
-
 # ── Text processing ─────────────────────────────────────────
 langchain-core             # LangChain base classes (Document, messages, etc.)
 langchain-text-splitters   # Recursive text chunking
 
 # ── Embeddings ──────────────────────────────────────────────
-sentence-transformers      # Local embedding models (all-MiniLM-L6-v2, etc.)
 rank-bm25                   # BM25 keyword retrieval
 
 # ── Vector database ─────────────────────────────────────────
@@ -24,7 +20,7 @@ langchain-groq             # LangChain ↔ Groq integration
 
 # ── Web interfaces ──────────────────────────────────────────
 fastapi                    # REST API framework
-uvicorn[standard]          # ASGI server for FastAPI
+uvicorn                    # ASGI server for FastAPI
 pydantic                   # Request/response validation
 python-multipart           # File upload support for FastAPI
 

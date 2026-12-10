@@ -1,135 +1,131 @@
-"""
-embedding.py — Turn text into numeric vectors using Sentence Transformers.
-
-HOW EMBEDDING WORKS (plain English)
-------------------------------------
-An "embedding" is a list of numbers (a vector) that captures the *meaning*
-of a piece of text.  Two texts with similar meanings will have vectors
-that are close together — which is how the retriever finds relevant chunks
-when you ask a question.
-
-We use the `sentence-transformers` library, which downloads a small
-neural-network model and runs it locally on your CPU.  The default model
-is `all-MiniLM-L6-v2` (≈80 MB, produces 384-dimensional vectors).
-
-USAGE
------
-    from RETRIVAL.embedding import SentenceTransformerEmbedder
-
-    embedder = SentenceTransformerEmbedder(config)
-    vectors  = embedder.embed_texts(["Hello world", "Another sentence"])
-    # vectors → [[0.012, -0.34, …], [0.07, 0.21, …]]
-"""
+"""Create normalized sentence embeddings through Hugging Face's hosted API."""
 
 from __future__ import annotations
 
-from typing import Sequence
+import logging
+import math
+import time
+from numbers import Real
+from typing import Any, Sequence
 
+import httpx
 from langchain_core.documents import Document
 
 from config import RetrievalConfig
 
+logger = logging.getLogger(__name__)
+_EMBEDDING_DIMENSION = 384
+_BATCH_SIZE = 32
 
-class SentenceTransformerEmbedder:
-    """Create document and query embeddings with a local HuggingFace model."""
+
+class HuggingFaceInferenceEmbedder:
+    """Use a hosted embedding model without bundling model weights locally."""
 
     def __init__(self, config: RetrievalConfig) -> None:
-        """Download (if needed) and load the configured embedding model.
+        if not config.hf_api_key:
+            raise ValueError("HF_API_KEY is required for hosted embeddings.")
 
-        Args:
-            config: Application settings — only `embedding_model` is used.
-
-        Raises:
-            ImportError: If `sentence-transformers` is not installed.
-        """
         self.config = config
-
-        try:
-            from sentence_transformers import SentenceTransformer
-        except ImportError as error:
-            raise ImportError(
-                "The 'sentence-transformers' package is required.\n"
-                "Install it with:  pip install sentence-transformers"
-            ) from error
-
-        print(f"[embedding] Loading model '{config.embedding_model}' …")
-        self.model = SentenceTransformer(config.embedding_model)
-        print(f"[embedding] Model '{config.embedding_model}' is ready.")
-
-    # ── Warm-up ─────────────────────────────────────────────────
+        self.endpoint = "https://router.huggingface.co/v1/embeddings"
+        self.headers = {"Authorization": f"Bearer {config.hf_api_key}"}
 
     def preload(self) -> None:
-        """Encode a tiny dummy text so the first real call is fast."""
-        print(f"[embedding] Warming up '{self.config.embedding_model}' …")
+        """Make a small request so credentials and the model endpoint are checked."""
         self.embed_texts(["ping"])
-        print(f"[embedding] Warm-up complete.")
-
-    # ── Core: text → vectors ────────────────────────────────────
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
-        """Turn a list of plain-text strings into normalised float vectors.
-
-        Args:
-            texts: One or more strings to embed.
-
-        Returns:
-            A list of vectors (each vector is a list of floats).
-            The list has the same length as the input.
-
-        Raises:
-            ValueError: If the model returns an unexpected number of
-                        vectors, an empty vector, or mixed-size vectors.
-        """
+        """Return one normalized, 384-dimensional vector for each input text."""
         if not texts:
-            print("[embedding] Nothing to embed — empty input.")
             return []
+        if any(not text.strip() for text in texts):
+            raise ValueError("Cannot embed empty text.")
 
-        print(f"[embedding] Encoding {len(texts)} text(s) …")
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), _BATCH_SIZE):
+            batch = texts[start : start + _BATCH_SIZE]
+            payload = self._request_embeddings(batch)
+            for vector in payload:
+                if len(vector) != _EMBEDDING_DIMENSION:
+                    raise ValueError(
+                        "Hugging Face returned an unexpected embedding dimension "
+                        f"({len(vector)}; expected {_EMBEDDING_DIMENSION})."
+                    )
+                norm = math.sqrt(sum(value * value for value in vector))
+                if not math.isfinite(norm) or norm == 0:
+                    raise ValueError("Hugging Face returned an invalid embedding.")
+                vectors.append([value / norm for value in vector])
 
-        # `normalize_embeddings=True` makes cosine similarity work correctly.
-        embeddings = self.model.encode(
-            list(texts),
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
-
-        # Convert numpy arrays → plain Python lists.
-        if hasattr(embeddings, "tolist"):
-            embeddings = embeddings.tolist()
-
-        # When there is only one input text, some models return a flat
-        # list instead of a list-of-lists.  Fix that here.
-        if embeddings and isinstance(embeddings[0], (float, int)):
-            embeddings = [embeddings]
-
-        # ── Safety checks ───────────────────────────────────────
-        if len(embeddings) != len(texts):
-            raise ValueError(
-                f"Expected {len(texts)} vectors but got {len(embeddings)}."
+        if len(vectors) != len(texts):
+            raise RuntimeError(
+                f"Expected {len(texts)} vectors but received {len(vectors)}."
             )
-
-        vectors = [[float(v) for v in vec] for vec in embeddings]
-
-        if any(not vec for vec in vectors):
-            raise ValueError("The model returned an empty vector.")
-        if any(len(vec) != len(vectors[0]) for vec in vectors):
-            raise ValueError("The model returned vectors with different sizes.")
-
-        print(f"[embedding] Produced {len(vectors)} vector(s), "
-              f"each {len(vectors[0])} dimensions.")
         return vectors
 
-    # ── Convenience: Document list → vectors ────────────────────
+    def _request_embeddings(self, texts: Sequence[str]) -> list[list[float]]:
+        body = {"model": self.config.embedding_model, "input": list(texts)}
+        for attempt in range(3):
+            try:
+                response = httpx.post(
+                    self.endpoint,
+                    headers=self.headers,
+                    json=body,
+                    timeout=30.0,
+                )
+                if response.status_code == 503 and attempt < 2:
+                    time.sleep(2 ** attempt)
+                    continue
+                response.raise_for_status()
+                result = self._parse_embedding_output(response.json())
+                if len(result) != len(texts):
+                    raise ValueError(
+                        "Hugging Face returned a different number of embeddings "
+                        "than inputs."
+                    )
+                return result
+            except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
+                if attempt < 2:
+                    logger.warning(
+                        "Embedding API attempt %d failed (%s); retrying.",
+                        attempt + 1,
+                        type(error).__name__,
+                    )
+                    time.sleep(2 ** attempt)
+                else:
+                    logger.exception("Hugging Face embedding request failed.")
+                    raise RuntimeError(
+                        "Hugging Face embedding request failed after retries."
+                    ) from error
+        raise RuntimeError("Hugging Face embedding request failed.")
+
+    @staticmethod
+    def _parse_embedding_output(payload: Any) -> list[list[float]]:
+        """Parse OpenAI-compatible embeddings and HF array response shapes."""
+        if isinstance(payload, dict) and "data" in payload:
+            data = payload["data"]
+            if not isinstance(data, list):
+                raise ValueError("Hugging Face returned an invalid data field.")
+            try:
+                data = sorted(data, key=lambda item: int(item["index"]))
+                payload = [item["embedding"] for item in data]
+            except (KeyError, TypeError):
+                payload = [item["embedding"] for item in data]
+
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("Hugging Face returned an empty embedding result.")
+        if isinstance(payload[0], Real):
+            payload = [payload]
+        if not all(
+            isinstance(vector, list)
+            and vector
+            and all(isinstance(value, Real) for value in vector)
+            for vector in payload
+        ):
+            raise ValueError("Hugging Face returned an unsupported embedding shape.")
+        dimensions = len(payload[0])
+        if any(len(vector) != dimensions for vector in payload):
+            raise ValueError("Hugging Face returned inconsistent embedding sizes.")
+        return [[float(value) for value in vector] for vector in payload]
 
     def embed_documents(self, documents: Sequence[Document]) -> list[list[float]]:
-        """Embed only the text of each Document (metadata is NOT embedded).
-
-        Args:
-            documents: LangChain Document objects.
-
-        Returns:
-            One vector per document, in the same order.
-        """
-        print(f"[embedding] Preparing {len(documents)} document chunk(s) …")
-        return self.embed_texts([doc.page_content for doc in documents])
+        """Embed LangChain documents using the same hosted model as queries."""
+        return self.embed_texts([document.page_content for document in documents])

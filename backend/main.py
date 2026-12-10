@@ -5,7 +5,7 @@ ENDPOINTS
 ---------
   GET  /         →  Health check (returns {"status": "online"}).
   GET  /health   →  Simple health probe.
-  POST /upload   →  Upload one or more documents; they are indexed in Qdrant.
+  POST /upload   →  Upload and index documents locally (disabled on Vercel).
   POST /chat     →  Ask a question; the answer is grounded in indexed docs.
 
 HOW TO RUN
@@ -17,7 +17,9 @@ HOW TO RUN
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -63,9 +65,18 @@ def upload_documents(
     """Accept uploaded documents, extract text, and index in Qdrant.
 
     The files are saved to a temporary directory, processed through the
-    full ingestion pipeline (Docling → clean → chunk → enrich → embed
-    → Qdrant), and then the temporary files are deleted.
+    full ingestion pipeline (Docling → clean → chunk → enrich → hosted embed
+    → Qdrant), and then the temporary files are deleted. Disabled on Vercel.
     """
+    if os.getenv("VERCEL") == "1" or find_spec("docling") is None:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                "Document upload is disabled on Vercel. Run ingest_docs.py "
+                "locally to index documents in Qdrant."
+            ),
+        )
+
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one document.")
 
