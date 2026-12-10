@@ -8,7 +8,6 @@ __pycache__/
 # Secrets and local configuration
 .env
 .env.*
-!.env.example
 
 # Build and editor artifacts
 dist/

@@ -23,6 +23,7 @@ from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse
 
 from RETRIVAL.pipeline import answer_question, get_vector_store, ingest_to_qdrant
 
@@ -44,9 +45,9 @@ class ChatRequest(BaseModel):
 
 
 @app.get("/")
-def root() -> dict[str, str]:
-    """Basic service info."""
-    return {"status": "online", "service": "CampusQuery RAG API"}
+def root() -> FileResponse:
+    """Serve the browser chat UI."""
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
 @app.get("/health")

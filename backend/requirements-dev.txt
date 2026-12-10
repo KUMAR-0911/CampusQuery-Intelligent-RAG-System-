@@ -1,0 +1,6 @@
+# Optional local Streamlit UI and evaluation dependencies.
+-r requirements.txt
+streamlit
+langchain-openai
+langsmith
+openevals

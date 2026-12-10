@@ -21,14 +21,10 @@ httpx                      # Hugging Face Inference API requests
 
 # ── LLM (answer generation) ────────────────────────────────
 langchain-groq             # LangChain ↔ Groq integration
-langchain-openai           # OpenAI-compatible xAI judge client
-langsmith                  # Dataset and experiment tracking
-openevals                  # LLM-as-judge evaluators
 
 # ── Web interfaces ──────────────────────────────────────────
 fastapi                    # REST API framework
 uvicorn[standard]          # ASGI server for FastAPI
-streamlit                  # Interactive chat UI
 pydantic                   # Request/response validation
 python-multipart           # File upload support for FastAPI
 

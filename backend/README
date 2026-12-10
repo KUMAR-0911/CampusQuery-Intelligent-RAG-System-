@@ -43,6 +43,9 @@ backend/
 ├── ingest_docs.py         # Batch indexing for docs folder
 ├── retrieval_agent.py     # RAG answer generation logic
 ├── requirements.txt      # Python dependencies
+├── requirements-dev.txt  # Local UI and evaluation dependencies
+├── static/index.html     # Browser chat UI used on Vercel
+├── vercel.json           # Vercel function settings
 ├── docs/                 # Documents to index
 ├── RETRIVAL/             # Retrieval pipeline modules
 │   ├── chunking.py
@@ -70,29 +73,11 @@ py -3.11 -m venv .campus
 3. Install the required dependencies:
 
 ```powershell
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
-4. Copy `.env.example` to `.env` in the `backend` folder and add your API keys and configuration:
-
-```env
-QDRANT_URL="https://your-qdrant-instance:6333"
-QDRANT_API_KEY="your_qdrant_api_key"
-QDRANT_COLLECTION="campusquery"
-GROQ_API_KEY="your_groq_api_key"
-GROQ_MODEL="llama-3.3-70b-versatile"
-EMBEDDING_MODEL="sentence-transformers/all-MiniLM-L6-v2"
-CHUNK_SIZE=500
-CHUNK_OVERLAP=80
-HYBRID_ALPHA=0.5
-RETRIEVE_TOP_K=20
-RERANK_TOP_N=5
-RERANKER_MODEL=BAAI/bge-reranker-v2-m3
-HF_API_KEY=your_hugging-face-inference-token
-```
-
-`HF_API_KEY` must be a Hugging Face token authorized for Inference Providers.
-The `.env` file is local-only and ignored by Git. Never commit API keys.
+4. Create `backend/.env` locally and add the environment variables listed in
+   the Deployment section. This file is ignored by Git; never commit API keys.
 
 ## Usage
 
@@ -168,18 +153,36 @@ the app logs a warning and uses the hybrid top-N ranking instead. Run
 `python retrieval_agent.py` to print hybrid top-K and reranked top-N chunks
 for three sample questions.
 
-## Deployment
+## Deployment to Vercel
 
-The API listens on `0.0.0.0` and the hosting provider's `PORT`. The included
-`Procfile` starts it with Uvicorn. For a Python web service, set the service
-root to `backend`, install with `pip install -r requirements.txt`, and use the
-Procfile start command (or `uvicorn main:app --host 0.0.0.0 --port $PORT`).
-Configure `GROQ_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, and `HF_API_KEY` as
-provider environment secrets; set remaining values from `.env.example` as
-needed. The health check endpoint is `/health`.
+Import this GitHub repository into Vercel and set **Root Directory** to
+`backend`. Vercel detects `main.py` as the FastAPI application, reads
+`requirements.txt`, and uses Python 3.12 from `.python-version`. No build or
+start command is needed. The deployed home page is the browser chat UI; the
+API remains available at `/chat` and `/health`.
 
-The Streamlit UI (`app.py`) runs separately from FastAPI. Deploy it as a
-separate Streamlit app if you want a hosted browser UI.
+Add these variables in Vercel Project Settings → Environment Variables:
+
+- `GROQ_API_KEY`
+- `QDRANT_URL`
+- `QDRANT_API_KEY`
+- `HF_API_KEY` (a Hugging Face token authorized for Inference Providers)
+
+Optional settings are `GROQ_MODEL`, `QDRANT_COLLECTION`, `EMBEDDING_MODEL`,
+`CHUNK_SIZE`, `CHUNK_OVERLAP`, `HYBRID_ALPHA`, `RETRIEVE_TOP_K`,
+`RERANK_TOP_N`, and `RERANKER_MODEL`. Set these in Vercel when you need to
+override the defaults. Keep credentials in Vercel's environment settings;
+the local `backend/.env` is intentionally not in GitHub.
+
+Vercel's standard Python function bundle limit is 500 MB. This app uses
+Sentence Transformers (PyTorch) and Docling, so the dependency bundle may
+exceed that limit. If Vercel rejects the build for bundle size, enable
+Vercel's Large Functions support for the project or move embedding and
+document ingestion to hosted services. The `/upload` endpoint also has
+Vercel's 4.5 MB request-body limit; index larger documents before deployment.
+
+`app.py` is the local Streamlit interface and is excluded from the Vercel
+function. The Vercel deployment uses the browser chat page served by FastAPI.
 
 ## Notes
 
