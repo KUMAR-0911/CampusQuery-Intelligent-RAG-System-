@@ -13,12 +13,12 @@ WHAT EACH SETTING CONTROLS
 ---------------------------
   qdrant_url / qdrant_api_key   →  Qdrant Cloud connection
   qdrant_collection             →  name of the Qdrant collection
-  embedding_model               →  hosted HuggingFace embedding model
+  embedding_model / jina_api_key → hosted Jina AI embedding API
   groq_api_key / groq_model     →  Groq LLM used for answer generation
   chunk_size / chunk_overlap    →  how documents are split before embedding
   hybrid_alpha                  →  dense-vs-keyword search weight
   retrieve_top_k / rerank_top_n →  candidate and final context counts
-  reranker_model / hf_api_key   →  hosted Hugging Face embedding and reranker APIs
+  reranker_model / hf_api_key   →  hosted Hugging Face reranker API
   system_prompt                 →  the instruction given to the LLM
 """
 
@@ -72,7 +72,11 @@ class RetrievalConfig:
 
     # ── Embedding model ─────────────────────────────────────
     embedding_model: str = os.getenv(
-        "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+        "EMBEDDING_MODEL", "jina-embeddings-v3"
+    )
+    jina_api_key: str = field(
+        default=os.getenv("JINA_API_KEY", "").strip(),
+        repr=False,
     )
 
     # ── Groq LLM ────────────────────────────────────────────
