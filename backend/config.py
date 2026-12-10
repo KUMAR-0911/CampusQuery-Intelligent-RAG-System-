@@ -16,16 +16,16 @@ WHAT EACH SETTING CONTROLS
   embedding_model               →  HuggingFace model used for embeddings
   groq_api_key / groq_model     →  Groq LLM used for answer generation
   chunk_size / chunk_overlap    →  how documents are split before embedding
-    top_k                         →  how many chunks the retriever returns
-    reranker_top_n                →  how many reranked chunks go to the LLM
-    reranker_model / device       →  local CrossEncoder model and device
+  hybrid_alpha                  →  dense-vs-keyword search weight
+  retrieve_top_k / rerank_top_n →  candidate and final context counts
+  reranker_model / hf_api_key   →  hosted Hugging Face reranker
   system_prompt                 →  the instruction given to the LLM
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -39,6 +39,22 @@ _DEFAULT_SYSTEM_PROMPT = (
     "Answer using the supplied document context. If it does not contain "
     "the answer, say that the documents do not provide enough information."
 )
+
+
+def _float_setting(name: str, default: str) -> float:
+    """Read a numeric float setting with a setting-specific error."""
+    try:
+        return float(os.getenv(name, default))
+    except ValueError as error:
+        raise ValueError(f"{name} must be a number.") from error
+
+
+def _int_setting(name: str, default: str) -> int:
+    """Read a numeric integer setting with a setting-specific error."""
+    try:
+        return int(os.getenv(name, default))
+    except ValueError as error:
+        raise ValueError(f"{name} must be an integer.") from error
 
 
 @dataclass(frozen=True)
@@ -68,12 +84,16 @@ class RetrievalConfig:
     chunk_overlap: int = int(os.getenv("CHUNK_OVERLAP", "80"))
 
     # ── Retrieval ───────────────────────────────────────────
-    top_k: int = int(os.getenv("RETRIEVAL_TOP_K", os.getenv("TOP_K", "10")))
-    reranker_top_n: int = int(os.getenv("RERANKER_TOP_N", "6"))
+    hybrid_alpha: float = _float_setting("HYBRID_ALPHA", "0.5")
+    retrieve_top_k: int = _int_setting("RETRIEVE_TOP_K", "20")
+    rerank_top_n: int = _int_setting("RERANK_TOP_N", "5")
     reranker_model: str = os.getenv(
-        "RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+        "RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"
+    ).strip()
+    hf_api_key: str = field(
+        default=os.getenv("HF_API_KEY", "").strip(),
+        repr=False,
     )
-    reranker_device: str = os.getenv("RERANKER_DEVICE", "cpu")
 
     # ── LLM system prompt ──────────────────────────────────
     system_prompt: str = os.getenv(
@@ -90,12 +110,21 @@ class RetrievalConfig:
             raise ValueError(
                 "CHUNK_OVERLAP must be >= 0 and smaller than CHUNK_SIZE."
             )
-        if self.top_k <= 0:
-            raise ValueError("RETRIEVAL_TOP_K must be a positive number.")
-        if self.reranker_top_n <= 0:
-            raise ValueError("RERANKER_TOP_N must be a positive number.")
+        if not 0.0 <= self.hybrid_alpha <= 1.0:
+            raise ValueError("HYBRID_ALPHA must be between 0 and 1.")
+        if self.retrieve_top_k <= 0:
+            raise ValueError("RETRIEVE_TOP_K must be a positive number.")
+        if self.rerank_top_n <= 0:
+            raise ValueError("RERANK_TOP_N must be a positive number.")
+        if self.rerank_top_n > self.retrieve_top_k:
+            raise ValueError("RERANK_TOP_N must be <= RETRIEVE_TOP_K.")
         if not self.reranker_model.strip():
             raise ValueError("RERANKER_MODEL must not be empty.")
+        if not self.hf_api_key:
+            raise ValueError(
+                "HF_API_KEY is required for the Hugging Face reranker. "
+                "Set it in the backend .env file."
+            )
 
 
 # The single config instance used everywhere else.

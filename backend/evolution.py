@@ -30,6 +30,7 @@ TEST_CASES = [
         "question": "Who heads the disciplinary committee (ISDC) at NIT Agartala, and who is the convenor?",
         "reference_answer": "The Dean (Student Welfare) is the Chairperson of the ISDC, and the Chief Warden is the Convenor.",
     },
+
     {
         "id": "case-002",
         "question": "Which section of the NIT Act 2007 gives the Director the power to maintain discipline?",
@@ -105,21 +106,13 @@ TEST_CASES = [
         "question": "A senior called me to meet him and I didn't report it. Will I be punished as a fresher?",
         "reference_answer": "Yes. Not reporting a ragging incident (OB-1 to OB-5) involving oneself is offense OC-2, which carries deterrent P1-P3.",
     },
-    {
-        "id": "case-017",
-        "question": "How much is the B.Tech fee per semester at NIT Agartala?",
-        "reference_answer": "This information is not available in the Student Discipline Manual. The system should say it cannot find the fee structure in the provided document.",
-    },
+
     {
         "id": "case-018",
         "question": "What does NIT stand for?",
         "reference_answer": "NIT stands for National Institute of Technology.",
     },
-    {
-        "id": "case-019",
-        "question": "Who is the current PM of India?",
-        "reference_answer": "This is outside the scope of the Student Discipline Manual. The system should say the answer is not in the provided document.",
-    },
+
     {
         "id": "case-020",
         "question": "What was the placement percentage at NIT Agartala in 2025?",

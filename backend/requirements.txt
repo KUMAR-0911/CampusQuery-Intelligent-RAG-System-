@@ -13,9 +13,11 @@ langchain-text-splitters   # Recursive text chunking
 
 # ── Embeddings ──────────────────────────────────────────────
 sentence-transformers      # Local embedding models (all-MiniLM-L6-v2, etc.)
+rank-bm25                   # BM25 keyword retrieval
 
 # ── Vector database ─────────────────────────────────────────
 qdrant-client>=1.10        # Qdrant Cloud Python client
+httpx                      # Hugging Face Inference API requests
 
 # ── LLM (answer generation) ────────────────────────────────
 langchain-groq             # LangChain ↔ Groq integration

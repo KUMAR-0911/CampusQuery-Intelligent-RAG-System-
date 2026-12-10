@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from threading import RLock
 from pathlib import Path
 from typing import Any, Sequence
 from uuid import NAMESPACE_URL, uuid5
@@ -55,6 +56,8 @@ class QdrantVectorStore:
             raise ValueError("Qdrant API key is required.")
 
         self.config = config
+        self._hybrid_retriever: Any | None = None
+        self._hybrid_retriever_lock = RLock()
         self.embedder = (
             embedder if embedder is not None else SentenceTransformerEmbedder(config)
         )
@@ -163,7 +166,7 @@ class QdrantVectorStore:
         if not query or not query.strip():
             raise ValueError("Query must not be empty.")
 
-        limit = self.config.top_k if top_k is None else top_k
+        limit = self.config.retrieve_top_k if top_k is None else top_k
         if limit <= 0:
             raise ValueError("top_k must be a positive number.")
 
@@ -184,6 +187,31 @@ class QdrantVectorStore:
             with_payload=True,
         )
         return [self._format_result(point) for point in response.points]
+
+    def scroll_all(self, batch_size: int = 256) -> list[dict[str, Any]]:
+        """Return every stored chunk, paging through the Qdrant collection."""
+        if batch_size <= 0:
+            raise ValueError("batch_size must be a positive number.")
+
+        collection = self.config.qdrant_collection
+        if not self.client.collection_exists(collection):
+            return []
+
+        chunks: list[dict[str, Any]] = []
+        offset: Any | None = None
+        while True:
+            points, next_offset = self.client.scroll(
+                collection_name=collection,
+                offset=offset,
+                limit=batch_size,
+                with_payload=True,
+                with_vectors=False,
+            )
+            chunks.extend(self._format_result(point) for point in points)
+            if next_offset is None:
+                break
+            offset = next_offset
+        return chunks
 
     @staticmethod
     def _build_filter(metadata_filters: dict[str, Any] | None) -> Any | None:
@@ -218,6 +246,6 @@ class QdrantVectorStore:
             "id": str(point.id),
             "text": str(payload.get("text", "")),
             "metadata": metadata,
-            "similarity_score": float(point.score or 0.0),
+            "similarity_score": float(getattr(point, "score", 0.0) or 0.0),
             "heading": metadata.get("heading", ""),
         }

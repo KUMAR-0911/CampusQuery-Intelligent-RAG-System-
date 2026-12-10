@@ -1,4 +1,4 @@
-    """
+"""
 main.py — FastAPI REST endpoints for the CampusQuery RAG backend.
 
 ENDPOINTS

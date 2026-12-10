@@ -1,9 +1,16 @@
+# Python environments and generated files
 venv/
-node_modules/
+.venv/
+**/.campus/
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Secrets and local configuration
 .env
+.env.*
 !.env.example
+
+# Build and editor artifacts
 dist/
+build/
 .DS_Store
-backend/.campus/

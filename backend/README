@@ -50,8 +50,10 @@ backend/
 │   ├── document_loading.py
 │   ├── embedding.py
 │   ├── enrich_metadata.py
+│   ├── hybrid.py
 │   ├── pipeline.py
-│   └── qdrantstore.py
+│   ├── qdrantstore.py
+│   └── reranker.py
 └── README
 ```
 
@@ -71,7 +73,7 @@ py -3.11 -m venv .campus
 pip install -r requirements.txt
 ```
 
-4. Create a `.env` file in the `backend` folder and add your API keys and configuration:
+4. Copy `.env.example` to `.env` in the `backend` folder and add your API keys and configuration:
 
 ```env
 QDRANT_URL="https://your-qdrant-instance:6333"
@@ -82,9 +84,15 @@ GROQ_MODEL="llama-3.3-70b-versatile"
 EMBEDDING_MODEL="sentence-transformers/all-MiniLM-L6-v2"
 CHUNK_SIZE=500
 CHUNK_OVERLAP=80
-RETRIEVAL_TOP_K=10
-RERANKER_TOP_N=6
+HYBRID_ALPHA=0.5
+RETRIEVE_TOP_K=20
+RERANK_TOP_N=5
+RERANKER_MODEL=BAAI/bge-reranker-v2-m3
+HF_API_KEY=your_hugging-face-inference-token
 ```
+
+`HF_API_KEY` must be a Hugging Face token authorized for Inference Providers.
+The `.env` file is local-only and ignored by Git. Never commit API keys.
 
 ## Usage
 
@@ -104,12 +112,12 @@ This will process the documents, split them into chunks, embed them, and store t
 streamlit run app.py
 ```
 
-Open the local URL displayed in the terminal and ask questions about the indexed documents.
+Open the URL displayed in the terminal and ask questions about the indexed documents.
 
 ### 3. Run the FastAPI backend
 
 ```powershell
-uvicorn main:app --reload
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 The API exposes:
@@ -136,9 +144,42 @@ curl -X POST "http://127.0.0.1:8000/chat" \
 3. Content is split into manageable chunks.
 4. Chunks are enriched with metadata.
 5. Embeddings are generated and stored in Qdrant.
-6. User queries are embedded and matched against the stored vectors.
-7. Relevant chunks are reranked and sent to the Groq model.
-8. The model responds with a grounded answer and citations.
+6. User queries are searched with Qdrant dense similarity and a cached BM25
+   index over the same Qdrant chunk IDs.
+7. Both result sets are min-max normalized and fused using `HYBRID_ALPHA`.
+8. The hybrid top-K candidates are reranked by BAAI BGE through the Hugging
+   Face `hf-inference` provider; the final top-N chunks go to Groq.
+9. The model responds with a grounded answer and citations.
+
+## Hybrid Retrieval Settings
+
+- `HYBRID_ALPHA` (0–1) weights dense similarity; `1 - HYBRID_ALPHA` weights
+  BM25 keyword matching. `0.5` gives both equal weight.
+- `RETRIEVE_TOP_K` sets how many fused hybrid candidates go to the reranker.
+- `RERANK_TOP_N` sets how many reranked chunks are sent to the answer model.
+  It must not exceed `RETRIEVE_TOP_K`.
+- `RERANKER_MODEL` selects the Hugging Face reranker model.
+- `HF_API_KEY` authenticates with the Hugging Face Inference API. It is
+  required and must be kept out of logs and source control.
+
+The BM25 corpus is loaded from Qdrant when the retriever is first initialized
+and refreshed after document ingestion. If HF reranking fails after retries,
+the app logs a warning and uses the hybrid top-N ranking instead. Run
+`python retrieval_agent.py` to print hybrid top-K and reranked top-N chunks
+for three sample questions.
+
+## Deployment
+
+The API listens on `0.0.0.0` and the hosting provider's `PORT`. The included
+`Procfile` starts it with Uvicorn. For a Python web service, set the service
+root to `backend`, install with `pip install -r requirements.txt`, and use the
+Procfile start command (or `uvicorn main:app --host 0.0.0.0 --port $PORT`).
+Configure `GROQ_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, and `HF_API_KEY` as
+provider environment secrets; set remaining values from `.env.example` as
+needed. The health check endpoint is `/health`.
+
+The Streamlit UI (`app.py`) runs separately from FastAPI. Deploy it as a
+separate Streamlit app if you want a hosted browser UI.
 
 ## Notes
 

@@ -23,7 +23,8 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from config import RetrievalConfig
+from config import DEFAULT_CONFIG, RetrievalConfig
+from RETRIVAL.hybrid import get_hybrid_retriever
 from RETRIVAL.qdrantstore import QdrantVectorStore
 
 logger = logging.getLogger(__name__)
@@ -61,14 +62,12 @@ class RetrievalAgent:
             groq_api_key=config.groq_api_key,
             temperature=0.1,
         )
-        self.reranker = None
 
-        print(f"[agent] Ready — using Groq model '{config.groq_model}'.")
         logger.info("Groq model initialised: %s", config.groq_model)
 
     def preload(self) -> None:
         """No-op — the LLM client is ready after __init__."""
-        print(f"[agent] Groq model '{self.config.groq_model}' is ready.")
+        logger.info("Groq model '%s' is ready.", self.config.groq_model)
 
     # ── Stage 1: Retrieve ───────────────────────────────────────
 
@@ -78,9 +77,7 @@ class RetrievalAgent:
         store: QdrantVectorStore,
         metadata_filters: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search Qdrant for chunks relevant to the query.
-
-        Duplicates (by chunk ID) are removed.
+        """Run hybrid search and rerank the relevant chunks.
 
         Args:
             query:            The user's question.
@@ -90,30 +87,10 @@ class RetrievalAgent:
         Returns:
             A de-duplicated list of chunk dicts.
         """
-        print(f"[agent] Searching for relevant chunks …")
-
-        raw_chunks = store.search(
+        return get_hybrid_retriever(store, self.config).retrieve(
             query,
             metadata_filters=metadata_filters,
-            top_k=self.config.top_k,
         )
-
-        # De-duplicate by chunk ID.
-        unique_chunks: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
-
-        for chunk in raw_chunks:
-            metadata = chunk.get("metadata") or {}
-            chunk_id = str(
-                chunk.get("id", metadata.get("id", chunk.get("text", "")))
-            )
-            if chunk_id not in seen_ids:
-                seen_ids.add(chunk_id)
-                unique_chunks.append(chunk)
-
-        print(f"[agent] Retrieved {len(unique_chunks)} unique chunk(s).")
-        logger.info("Retrieved %d unique chunks", len(unique_chunks))
-        return unique_chunks
 
     # ── Stage 2 + 3: Build context and generate answer ──────────
 
@@ -137,14 +114,13 @@ class RetrievalAgent:
             A dict with: answer, citations, retrieved (bool),
             retrieved_chunks (list).
         """
-        print("[agent] ── Stage 1/3: Retrieve ──")
+        logger.info("Retrieving answer context.")
         chunks = self.retrieve_documents(
             question, store=store, metadata_filters=metadata_filters,
         )
-        self._print_chunk_previews("Retrieved chunks", chunks, "similarity_score")
 
         # ── Build the document context block ────────────────
-        print("[agent] ── Stage 2/3: Build context ──")
+        logger.info("Building answer context from %d chunks.", len(chunks))
         retrieved_context = self._format_context(chunks)
 
         # ── Assemble the LLM message list ───────────────────
@@ -185,16 +161,14 @@ class RetrievalAgent:
         messages.append(HumanMessage(content=user_message))
 
         # ── Call the Groq LLM ───────────────────────────────
-        print(f"[agent] ── Stage 3/3: Generate answer via "
-              f"'{self.config.groq_model}' ──")
         logger.info("Generating answer with %s", self.config.groq_model)
 
         try:
             response = self.llm.invoke(messages)
             answer = self._extract_text(response)
-            print(f"[agent] Received answer ({len(answer)} chars).")
+            logger.info("Received answer with %d characters.", len(answer))
         except Exception as error:
-            print(f"[agent] Groq generation failed: {error}")
+            logger.exception("Groq answer generation failed.")
             raise RuntimeError(
                 f"Groq answer generation failed: {error}"
             ) from error
@@ -206,63 +180,10 @@ class RetrievalAgent:
             "retrieved":        bool(chunks),
             "retrieved_chunks": self._serialise_chunks(chunks),
         }
-        print("[agent] All stages complete.")
+        logger.info("Answer generation complete.")
         return result
 
     # ── Private helpers ─────────────────────────────────────────
-
-    def _rerank_documents(
-        self,
-        query: str,
-        chunks: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Score candidate chunks locally and keep the highest-ranked ones."""
-        if not chunks:
-            return []
-
-        if self.reranker is None:
-            from sentence_transformers import CrossEncoder
-
-            print(
-                f"[agent] Loading local reranker '{self.config.reranker_model}' "
-                f"on {self.config.reranker_device} …"
-            )
-            self.reranker = CrossEncoder(
-                self.config.reranker_model,
-                max_length=512,
-                device=self.config.reranker_device,
-            )
-
-        pairs = [(query, str(chunk.get("text", ""))) for chunk in chunks]
-        scores = self.reranker.predict(pairs, show_progress_bar=False)
-        ranked_chunks = []
-        for chunk, score in zip(chunks, scores):
-            ranked_chunk = dict(chunk)
-            ranked_chunk["rerank_score"] = float(score)
-            ranked_chunks.append(ranked_chunk)
-
-        ranked_chunks.sort(
-            key=lambda chunk: chunk["rerank_score"],
-            reverse=True,
-        )
-        return ranked_chunks[:self.config.reranker_top_n]
-
-    @staticmethod
-    def _print_chunk_previews(
-        stage: str,
-        chunks: list[dict[str, Any]],
-        score_key: str,
-    ) -> None:
-        """Print each chunk's rank and a short text preview to the console."""
-        print(f"[agent] {stage}: {len(chunks)} chunk(s)")
-        for index, chunk in enumerate(chunks, start=1):
-            text = " ".join(str(chunk.get("text", "")).split())
-            preview = text[:180] + ("..." if len(text) > 180 else "")
-            print(
-                f"  {index}. id={chunk.get('id', 'unknown')} "
-                f"score={chunk.get(score_key, 0.0)}"
-            )
-            print(f"     {preview}")
 
     @staticmethod
     def _format_context(chunks: list[dict[str, Any]]) -> str:
@@ -334,9 +255,13 @@ class RetrievalAgent:
         serialised = []
         for chunk in chunks:
             meta = chunk.get("metadata") or {}
-            score = float(chunk.get("similarity_score",
-                                    chunk.get("rerank_score", 0.0)))
-            rerank_score = float(chunk.get("rerank_score", score))
+            dense_score = float(
+                chunk.get("dense_score", chunk.get("similarity_score", 0.0))
+            )
+            reranker_score = chunk.get("reranker_score")
+            reranker_score = (
+                float(reranker_score) if reranker_score is not None else None
+            )
             heading = (
                 chunk.get("heading")
                 or meta.get("heading")
@@ -347,9 +272,15 @@ class RetrievalAgent:
             serialised.append({
                 "id":               str(chunk.get("id", "")),
                 "text":             str(chunk.get("text", "")),
-                "similarity_score": score,
-                "rerank_score":     rerank_score,
-                "raw_score":        score,
+                "similarity_score": float(
+                    chunk.get("similarity_score", dense_score)
+                ),
+                "dense_score":      dense_score,
+                "bm25_score":       float(chunk.get("bm25_score", 0.0)),
+                "hybrid_score":     float(chunk.get("hybrid_score", 0.0)),
+                "reranker_score":   reranker_score,
+                "rerank_score":     reranker_score,
+                "raw_score":        dense_score,
                 "heading":          str(heading),
                 "source":           str(
                     meta.get("source_file") or meta.get("source") or "document"
@@ -359,3 +290,48 @@ class RetrievalAgent:
                 },
             })
         return serialised
+
+
+def _print_retrieval_chunks(
+    stage: str,
+    chunks: list[dict[str, Any]],
+) -> None:
+    """Print IDs, scores, and short previews for one retrieval stage."""
+    print(f"\n{stage} ({len(chunks)} chunks)")
+    for rank, chunk in enumerate(chunks, start=1):
+        text = " ".join(str(chunk.get("text", "")).split())
+        reranker_score = chunk.get("reranker_score")
+        reranker_text = (
+            "unavailable"
+            if reranker_score is None
+            else f"{float(reranker_score):.4f}"
+        )
+        print(
+            f"{rank}. id={chunk.get('id')} "
+            f"dense={chunk.get('dense_score', 0.0):.4f} "
+            f"bm25={chunk.get('bm25_score', 0.0):.4f} "
+            f"hybrid={chunk.get('hybrid_score', 0.0):.4f} "
+            f"reranker={reranker_text}"
+        )
+        print(f"   {text[:240]}{'...' if len(text) > 240 else ''}")
+
+
+def run_retrieval_smoke() -> None:
+    """Print hybrid and reranked chunks for three sample questions."""
+    questions = (
+        "Who heads the disciplinary committee (ISDC), and who is the convenor?",
+        "What are the steps in the disciplinary process?",
+        "Can my mother visit me at Gargi Hostel, and what are the visiting rules?",
+    )
+    store = QdrantVectorStore(DEFAULT_CONFIG)
+    retriever = get_hybrid_retriever(store, DEFAULT_CONFIG)
+
+    for question in questions:
+        print(f"\nQuestion: {question}")
+        hybrid_chunks, reranked_chunks = retriever.retrieve_stages(question)
+        _print_retrieval_chunks("Hybrid top-K", hybrid_chunks)
+        _print_retrieval_chunks("Reranked top-N", reranked_chunks)
+
+
+if __name__ == "__main__":
+    run_retrieval_smoke()

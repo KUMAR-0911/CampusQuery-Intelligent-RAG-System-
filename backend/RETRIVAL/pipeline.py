@@ -50,6 +50,7 @@ from RETRIVAL.chunking import build_text_splitter, chunk_text_documents
 from RETRIVAL.cleaning import clean_documents
 from RETRIVAL.document_loading import DoclingDocumentLoader
 from RETRIVAL.enrich_metadata import enrich_metadata, extract_date_metadata
+from RETRIVAL.hybrid import get_hybrid_retriever
 from RETRIVAL.qdrantstore import QdrantVectorStore
 from retrieval_agent import RetrievalAgent
 
@@ -169,6 +170,7 @@ def ingest_to_qdrant(
     documents = _prepare_documents(paths, config)
     vector_store = store if store is not None else get_vector_store(config)
     vector_store.upsert(documents)
+    get_hybrid_retriever(vector_store, config).refresh_index()
 
     print(f"[pipeline] Indexed {len(documents)} chunk(s) in Qdrant.")
     return vector_store
