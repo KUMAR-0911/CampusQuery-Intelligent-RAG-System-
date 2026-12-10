@@ -120,11 +120,6 @@ class RetrievalConfig:
             raise ValueError("RERANK_TOP_N must be <= RETRIEVE_TOP_K.")
         if not self.reranker_model.strip():
             raise ValueError("RERANKER_MODEL must not be empty.")
-        if not self.hf_api_key:
-            raise ValueError(
-                "HF_API_KEY is required for Hugging Face embedding and reranking APIs. "
-                "Set it in backend/.env locally or in the host environment."
-            )
 
 
 # The single config instance used everywhere else.
