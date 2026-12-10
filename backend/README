@@ -37,6 +37,9 @@ The project combines:
 
 ```text
 backend/
+├── .gitignore             # Ignore local secrets and generated files
+├── .python-version        # Vercel Python runtime
+├── .vercelignore          # Exclude local-only files from deployment
 ├── app.py                 # Streamlit chat interface
 ├── main.py                # FastAPI backend API
 ├── config.py              # Application configuration
@@ -155,11 +158,17 @@ for three sample questions.
 
 ## Deployment to Vercel
 
-Import this GitHub repository into Vercel and set **Root Directory** to
-`backend`. Vercel detects `main.py` as the FastAPI application, reads
-`requirements.txt`, and uses Python 3.12 from `.python-version`. No build or
-start command is needed. The deployed home page is the browser chat UI; the
-API remains available at `/chat` and `/health`.
+1. In Vercel, choose **Add New → Project** and import the CampusQuery GitHub repository.
+2. Set **Root Directory** to `backend` and leave the build and output
+   settings at their defaults. Vercel finds `main.py`, installs
+   `requirements.txt`, and uses Python 3.12 from `.python-version`.
+3. Add the required environment variables below for Production and Preview.
+   Copy the values from your local `.env` into Vercel's settings; do not upload
+   or commit that file. Add `VERCEL_SUPPORT_LARGE_FUNCTIONS=1` if Vercel does
+   not automatically enable Large Functions for this project.
+4. Deploy. Check `/health`, open `/` for the chat UI, and use `/docs` to
+   inspect the API. Ask one question to confirm the Groq, Qdrant, and Hugging
+   Face connections work.
 
 Add these variables in Vercel Project Settings → Environment Variables:
 
@@ -176,10 +185,13 @@ the local `backend/.env` is intentionally not in GitHub.
 
 Vercel's standard Python function bundle limit is 500 MB. This app uses
 Sentence Transformers (PyTorch) and Docling, so the dependency bundle may
-exceed that limit. If Vercel rejects the build for bundle size, enable
-Vercel's Large Functions support for the project or move embedding and
-document ingestion to hosted services. The `/upload` endpoint also has
-Vercel's 4.5 MB request-body limit; index larger documents before deployment.
+exceed that limit. The included `vercel.json` enables Fluid compute. New
+Vercel projects are automatically enrolled in Large Functions; if an
+existing project rejects the build for bundle size, add
+`VERCEL_SUPPORT_LARGE_FUNCTIONS=1` to its Vercel environment variables and
+redeploy. Large Functions is a Vercel beta feature. The `/upload` endpoint
+also has Vercel's 4.5 MB request-body limit; index larger documents before
+deployment.
 
 `app.py` is the local Streamlit interface and is excluded from the Vercel
 function. The Vercel deployment uses the browser chat page served by FastAPI.

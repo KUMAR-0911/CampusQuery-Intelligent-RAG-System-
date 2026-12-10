@@ -1,9 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
   "functions": {
     "main.py": {
-      "maxDuration": 300,
-      "excludeFiles": "{docs/**,app.py,ingest_docs.py,evaluate.py,evolution.py,README}"
+      "maxDuration": 300
     }
   }
 }

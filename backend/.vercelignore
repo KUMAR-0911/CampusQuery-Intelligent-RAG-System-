@@ -1,0 +1,16 @@
+# Keep local-only UI, evaluation code, document corpus, and secrets out of deploys.
+.env
+.env.*
+.campus/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+app.py
+requirements-dev.txt
+evaluate.py
+evolution.py
+ingest_docs.py
+docs/
+README
+.gitignore
