@@ -1,0 +1,7 @@
+# Local document processing and vector indexing tools.
+python-dotenv
+langchain-core
+langchain-text-splitters
+qdrant-client>=1.10
+httpx
+docling
