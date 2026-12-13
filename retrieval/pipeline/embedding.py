@@ -1,137 +1,74 @@
-"""Create normalized sentence embeddings through Jina AI's hosted API."""
+"""Create BGE embeddings with Cloudflare Workers AI, one text at a time."""
 
 from __future__ import annotations
 
-import logging
+import json
 import math
-import time
-from numbers import Real
-from typing import Any, Sequence
+from typing import Sequence
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-import httpx
 from langchain_core.documents import Document
 
 from config import RetrievalConfig
 
-logger = logging.getLogger(__name__)
-_EMBEDDING_DIMENSION = 384
-_BATCH_SIZE = 32
+_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 
-class JinaDocumentEmbedder:
-    """Create vectors for document chunks during local indexing."""
+class CloudflareDocumentEmbedder:
+    """Call Cloudflare's hosted BGE model for each chunk and search query."""
 
     def __init__(self, config: RetrievalConfig) -> None:
-        if not config.jina_api_key:
-            raise ValueError("JINA_API_KEY is required for hosted embeddings.")
-
-        self.config = config
-        self.endpoint = "https://api.jina.ai/v1/embeddings"
-        self.headers = {"Authorization": f"Bearer {config.jina_api_key}"}
-
-    def _request_embeddings(
-        self,
-        texts: Sequence[str],
-    ) -> list[list[float]]:
-        body = {
-            "model": self.config.embedding_model,
-            "input": list(texts),
-            "dimensions": _EMBEDDING_DIMENSION,
-            "task": "retrieval.passage",
-        }
-        # Retry temporary API failures before giving up on this batch.
-        for attempt in range(3):
-            try:
-                response = httpx.post(
-                    self.endpoint,
-                    headers=self.headers,
-                    json=body,
-                    timeout=30.0,
-                )
-                if response.status_code == 503 and attempt < 2:
-                    time.sleep(2 ** attempt)
-                    continue
-                response.raise_for_status()
-                result = self._parse_embedding_output(response.json())
-                if len(result) != len(texts):
-                    raise ValueError(
-                        "Jina AI returned a different number of embeddings "
-                        "than inputs."
-                    )
-                return result
-            except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
-                if attempt < 2:
-                    logger.warning(
-                        "Jina AI embedding API attempt %d failed (%s); retrying.",
-                        attempt + 1,
-                        type(error).__name__,
-                    )
-                    time.sleep(2 ** attempt)
-                else:
-                    logger.exception("Jina AI embedding request failed.")
-                    raise RuntimeError(
-                        "Jina AI embedding request failed after retries."
-                    ) from error
-        raise RuntimeError("Jina AI embedding request failed.")
-
-    @staticmethod
-    def _parse_embedding_output(payload: Any) -> list[list[float]]:
-        """Parse Jina's OpenAI-compatible embeddings response."""
-        if isinstance(payload, dict) and "data" in payload:
-            data = payload["data"]
-            if not isinstance(data, list):
-                raise ValueError("Jina AI returned an invalid data field.")
-            try:
-                data = sorted(data, key=lambda item: int(item["index"]))
-                payload = [item["embedding"] for item in data]
-            except (KeyError, TypeError):
-                payload = [item["embedding"] for item in data]
-
-        if not isinstance(payload, list) or not payload:
-            raise ValueError("Jina AI returned an empty embedding result.")
-        if isinstance(payload[0], Real):
-            payload = [payload]
-        if not all(
-            isinstance(vector, list)
-            and vector
-            and all(isinstance(value, Real) for value in vector)
-            for vector in payload
-        ):
-            raise ValueError("Jina AI returned an unsupported embedding shape.")
-        dimensions = len(payload[0])
-        if any(len(vector) != dimensions for vector in payload):
-            raise ValueError("Jina AI returned inconsistent embedding sizes.")
-        return [[float(value) for value in vector] for vector in payload]
+        if not config.cloudflare_account_id or not config.cloudflare_api_token:
+            raise ValueError(
+                "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in retrieval/.env."
+            )
+        self.endpoint = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{config.cloudflare_account_id}/ai/run/{config.embedding_model}"
+        )
+        self.api_token = config.cloudflare_api_token
+        print(f"[embedding] Cloudflare model ready: {config.embedding_model}.")
 
     def embed_documents(self, documents: Sequence[Document]) -> list[list[float]]:
-        """Embed document passages with Jina's retrieval passage task."""
-        texts = [document.page_content for document in documents]
-        if not texts:
-            return []
-        vectors: list[list[float]] = []
-        # Send chunks in small groups to stay within the embedding API limits.
-        for start in range(0, len(texts), _BATCH_SIZE):
-            batch = texts[start : start + _BATCH_SIZE]
-            embeddings = self._request_embeddings(batch)
-            vectors.extend(self._normalize_vectors(embeddings))
-        if len(vectors) != len(texts):
-            raise RuntimeError(
-                f"Expected {len(texts)} vectors but received {len(vectors)}."
-            )
+        """Request one vector per chunk, preserving chunk order."""
+        vectors = []
+        for index, document in enumerate(documents, start=1):
+            vectors.append(self._embed(document.page_content))
+            print(f"[embedding] Created vector {index}/{len(documents)}.")
         return vectors
 
-    @staticmethod
-    def _normalize_vectors(vectors: list[list[float]]) -> list[list[float]]:
-        normalized: list[list[float]] = []
-        for vector in vectors:
-            if len(vector) != _EMBEDDING_DIMENSION:
-                raise ValueError(
-                    "Jina AI returned an unexpected embedding dimension "
-                    f"({len(vector)}; expected {_EMBEDDING_DIMENSION})."
-                )
-            norm = math.sqrt(sum(value * value for value in vector))
-            if not math.isfinite(norm) or norm == 0:
-                raise ValueError("Jina AI returned an invalid embedding.")
-            # Unit-length vectors work consistently with cosine similarity.
-            normalized.append([value / norm for value in vector])
-        return normalized
+    def embed_query(self, query: str) -> list[float]:
+        """Add BGE's retrieval query instruction before embedding."""
+        return self._embed(f"{_QUERY_INSTRUCTION}{query}")
+
+    def _embed(self, text: str) -> list[float]:
+        request = Request(
+            self.endpoint,
+            data=json.dumps({"text": [text], "pooling": "cls"}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=60) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            raise RuntimeError(
+                f"Cloudflare embedding request failed with HTTP {error.code}."
+            ) from error
+        except URLError as error:
+            raise RuntimeError("Could not connect to Cloudflare Workers AI.") from error
+
+        try:
+            vector = result["result"]["data"][0]
+            values = [float(value) for value in vector]
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            raise RuntimeError("Cloudflare returned an invalid embedding response.") from error
+
+        magnitude = math.sqrt(sum(value * value for value in values))
+        if not values or magnitude == 0:
+            raise RuntimeError("Cloudflare returned an empty embedding vector.")
+        return [value / magnitude for value in values]

@@ -22,6 +22,7 @@ SUPPORTED_FILE_TYPES = {
 
 
 def main() -> int:
+    # Look for supported source files anywhere under retrieval/docs.
     docs_directory = Path(__file__).parent / "docs"
     if not docs_directory.is_dir():
         raise FileNotFoundError(f"Documents folder not found: {docs_directory}")
@@ -36,6 +37,7 @@ def main() -> int:
         print("Add documents there, then run this command again.")
         return 1
 
+    # Send the complete file list to the ingestion pipeline for indexing.
     print(f"Found {len(documents)} document(s) in {docs_directory}.")
     ingest_to_qdrant(documents)
     print(f"Successfully indexed {len(documents)} document(s).")

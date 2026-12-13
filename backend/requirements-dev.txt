@@ -1,3 +1,0 @@
-# Local-only dependency for extracting uploaded documents before indexing.
--r requirements.txt
-docling

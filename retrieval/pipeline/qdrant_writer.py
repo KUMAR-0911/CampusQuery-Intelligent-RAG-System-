@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config import RetrievalConfig
 from langchain_core.documents import Document
-from pipeline.embedding import JinaDocumentEmbedder
+from pipeline.embedding import CloudflareDocumentEmbedder
 
 
 class QdrantIndexWriter:
@@ -16,13 +16,13 @@ class QdrantIndexWriter:
     def __init__(
         self,
         config: RetrievalConfig,
-        embedder: JinaDocumentEmbedder | None = None,
+        embedder: CloudflareDocumentEmbedder | None = None,
         client: Any | None = None,
     ) -> None:
         if not config.qdrant_url or not config.qdrant_api_key:
             raise ValueError("QDRANT_URL and QDRANT_API_KEY are required.")
         self.config = config
-        self.embedder = embedder or JinaDocumentEmbedder(config)
+        self.embedder = embedder or CloudflareDocumentEmbedder(config)
         self.client = client or self._create_client(config)
 
     @staticmethod
@@ -34,6 +34,16 @@ class QdrantIndexWriter:
     def upsert(self, documents: Sequence[Document]) -> None:
         if not documents:
             return
+
+        print(f"[qdrant] Preparing {len(documents)} chunk(s) for indexing.")
+        # Gather source, page, split, and heading metadata before embedding.
+        chunk_metadata = []
+        for document in documents:
+            metadata = dict(document.metadata)
+            heading = self._find_heading(document.page_content)
+            if heading:
+                metadata["heading"] = heading
+            chunk_metadata.append(metadata)
 
         # Turn each chunk's text into the vector Qdrant will search.
         vectors = self.embedder.embed_documents(documents)
@@ -49,8 +59,7 @@ class QdrantIndexWriter:
         from qdrant_client.http import models
 
         points = []
-        for document, vector in zip(documents, vectors):
-            metadata = dict(document.metadata)
+        for document, vector, metadata in zip(documents, vectors, chunk_metadata):
             # Keep the same Qdrant ID when the same source chunk is indexed again.
             identity = (
                 f"{metadata.get('source', '')}:"
@@ -71,7 +80,20 @@ class QdrantIndexWriter:
                     },
                 )
             )
+        print(f"[qdrant] Writing {len(points)} vector point(s) to '{collection}'.")
         self.client.upsert(collection_name=collection, points=points, wait=True)
+        print(f"[qdrant] Stored {len(points)} vector point(s).")
+
+    @staticmethod
+    def _find_heading(text: str) -> str:
+        """Return the last Markdown heading in a chunk, if it has one."""
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if line.startswith("#"):
+                heading = line.lstrip("#").strip()
+                if heading:
+                    return heading
+        return ""
 
     def _ensure_collection(self, collection: str, vector_size: int) -> None:
         from qdrant_client.http import models

@@ -1,0 +1,5 @@
+langsmith
+openevals
+langchain-groq
+python-dotenv
+qdrant-client>=1.10

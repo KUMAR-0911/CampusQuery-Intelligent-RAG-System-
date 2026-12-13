@@ -37,6 +37,7 @@ def ingest_to_qdrant(
     if not sources:
         raise ValueError("You must provide at least one document path.")
 
+    print(f"[pipeline] Starting ingestion for {len(sources)} file(s).")
     # Build these once, then reuse them for every source file below.
     loader = DoclingDocumentLoader()
     splitter = build_text_splitter(config)
@@ -54,11 +55,13 @@ def ingest_to_qdrant(
         while len(batch) >= _BATCH_SIZE:
             chunk_batch = batch[:_BATCH_SIZE]
             del batch[:_BATCH_SIZE]
+            print(f"[pipeline] Sending {len(chunk_batch)} chunk(s) to Qdrant.")
             writer.upsert(chunk_batch)
             indexed_chunks += len(chunk_batch)
 
     # Store any final chunks left in a batch smaller than _BATCH_SIZE.
     if batch:
+        print(f"[pipeline] Sending final batch of {len(batch)} chunk(s) to Qdrant.")
         writer.upsert(batch)
         indexed_chunks += len(batch)
 

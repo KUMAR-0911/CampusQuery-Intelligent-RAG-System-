@@ -3,73 +3,268 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CampusQuery</title>
+  <title>CampusQuery | Learning Assistant</title>
   <style>
-    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #17212b; background: #f4f7fa; }
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #243229;
+      background: #f3f6f2;
+      --brand: #246044;
+      --brand-dark: #194b35;
+      --accent: #a9443e;
+      --line: #e2e9e1;
+      --muted: #68766c;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-    main { width: min(760px, 100%); min-height: min(760px, calc(100vh - 48px)); display: flex; flex-direction: column; background: white; border: 1px solid #dbe3ea; border-radius: 18px; box-shadow: 0 16px 48px #15253612; overflow: hidden; }
-    header { padding: 24px 28px; border-bottom: 1px solid #e7edf2; }
-    h1 { margin: 0; font-size: 1.35rem; }
-    header p { margin: 4px 0 0; color: #596b7b; }
-    #messages { flex: 1; overflow-y: auto; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px; }
-    .message { max-width: 88%; padding: 12px 15px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .user { align-self: flex-end; color: white; background: #176b59; }
-    .assistant { align-self: flex-start; background: #eef3f6; }
-    form { display: flex; gap: 10px; padding: 18px; border-top: 1px solid #e7edf2; }
-    input { flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid #cbd6df; border-radius: 10px; font: inherit; }
-    button { padding: 0 18px; border: 0; border-radius: 10px; color: white; background: #176b59; font: inherit; cursor: pointer; }
+    body { margin: 0; height: 100dvh; min-height: 420px; }
+    main {
+      width: min(920px, 100%);
+      height: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      background: #fff;
+      border-inline: 1px solid var(--line);
+      box-shadow: 0 8px 36px #263b2c0d;
+    }
+    header {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      padding: 17px 24px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      border-radius: 14px;
+      color: white;
+      background: linear-gradient(145deg, #2e704d, #194b35);
+      box-shadow: inset 0 -3px 0 var(--accent);
+      font-size: 20px;
+      font-weight: 750;
+    }
+    h1 { margin: 0; font-size: 1.05rem; letter-spacing: -.02em; }
+    header p { margin: 2px 0 0; color: var(--muted); font-size: .88rem; }
+    #conversation {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 26px clamp(16px, 5vw, 42px);
+      background: #fafbf9;
+      scroll-behavior: smooth;
+    }
+    .welcome {
+      max-width: 590px;
+      margin: clamp(32px, 12vh, 115px) auto 24px;
+      text-align: center;
+    }
+    .welcome-icon {
+      width: 58px;
+      height: 58px;
+      margin: 0 auto 16px;
+      display: grid;
+      place-items: center;
+      border-radius: 19px;
+      color: var(--brand);
+      background: #edf3ed;
+      font-size: 26px;
+    }
+    .welcome h2 { margin: 0 0 7px; font-size: 1.45rem; letter-spacing: -.03em; }
+    .welcome p { margin: 0; color: var(--muted); }
+    .message-row { display: flex; gap: 10px; margin: 0 0 20px; align-items: flex-start; }
+    .message-row.user { justify-content: flex-end; }
+    .avatar {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      border-radius: 10px;
+      color: var(--brand);
+      background: #edf3ed;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .user .avatar { order: 2; color: #fff; background: var(--brand); }
+    .bubble {
+      max-width: min(78%, 650px);
+      padding: 11px 15px;
+      border: 1px solid var(--line);
+      border-radius: 4px 16px 16px 16px;
+      background: #fff;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      box-shadow: 0 2px 6px #263b2c08;
+    }
+    .user .bubble { order: 1; border: 0; border-radius: 16px 4px 16px 16px; color: #fff; background: var(--brand); }
+    .bubble.error { color: #a12d39; background: #fff7f7; }
+    .composer {
+      flex: none;
+      padding: 14px clamp(14px, 4vw, 30px) 18px;
+      border-top: 1px solid var(--line);
+      background: #fff;
+    }
+    form {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      padding: 8px 8px 8px 15px;
+      border: 1px solid #d9e2d8;
+      border-radius: 17px;
+      background: #fff;
+      box-shadow: 0 4px 18px #263b2c0b;
+    }
+    form:focus-within { border-color: #8db29a; box-shadow: 0 0 0 3px #24604418; }
+    textarea {
+      flex: 1;
+      min-width: 0;
+      max-height: 140px;
+      resize: none;
+      border: 0;
+      outline: 0;
+      padding: 8px 0;
+      color: inherit;
+      background: transparent;
+      font: inherit;
+    }
+    textarea::placeholder { color: #8993a6; }
+    button {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      border: 0;
+      border-radius: 12px;
+      color: white;
+      background: var(--brand);
+      cursor: pointer;
+      font-size: 18px;
+    }
+    button:hover { background: var(--brand-dark); }
     button:disabled { opacity: .55; cursor: wait; }
-    .hint { color: #596b7b; font-size: .9rem; }
+    .hint { margin: 7px 0 0; color: #8a94a6; text-align: center; font-size: .75rem; }
+    @media (max-width: 600px) {
+      header { padding: 13px 16px; }
+      #conversation { padding: 20px 14px; }
+      .bubble { max-width: 86%; }
+      .composer { padding: 10px 12px max(12px, env(safe-area-inset-bottom)); }
+      .welcome { margin-top: 9vh; }
+    }
   </style>
 </head>
 <body>
   <main>
-    <header><h1>CampusQuery</h1><p>Ask a question about campus documents.</p></header>
-    <section id="messages" aria-live="polite"><div class="hint">Ask about policies, placements, hostels, and other indexed campus information.</div></section>
-    <form id="chat-form"><input id="question" autocomplete="off" placeholder="Ask a question…" required><button id="send" type="submit">Send</button></form>
+    <header>
+      <div class="brand-mark" aria-hidden="true">C</div>
+      <div>
+        <h1>CampusQuery Learning Assistant</h1>
+        <p>Study help, clear explanations, and campus learning resources</p>
+      </div>
+    </header>
+    <div id="conversation" aria-live="polite" aria-label="Chat messages">
+      <div class="welcome" id="welcome">
+        <div class="welcome-icon" aria-hidden="true">✦</div>
+        <h2>What are you learning today?</h2>
+        <p>Ask a question about your coursework, study topics, or campus resources.</p>
+      </div>
+    </div>
+    <div class="composer">
+      <form id="chat-form">
+        <textarea id="question" rows="1" maxlength="4000" autocomplete="off" placeholder="Ask an educational question..." aria-label="Your message" required></textarea>
+        <button id="send" type="submit" aria-label="Send message" title="Send">↑</button>
+      </form>
+      <p class="hint">CampusQuery can make mistakes. Check important information with your course materials.</p>
+    </div>
   </main>
   <script>
     const form = document.querySelector("#chat-form");
-    const input = document.querySelector("#question");
-    const send = document.querySelector("#send");
-    const messages = document.querySelector("#messages");
-    const history = [];
+    const question = document.querySelector("#question");
+    const button = document.querySelector("#send");
+    const conversation = document.querySelector("#conversation");
+    const welcome = document.querySelector("#welcome");
+    localStorage.removeItem("campusquery-history");
+    let history = [];
 
-    function addMessage(role, content) {
-      const node = document.createElement("div");
-      node.className = `message ${role}`;
-      node.textContent = content;
-      messages.append(node);
-      messages.scrollTop = messages.scrollHeight;
-      return node;
+    function scrollToBottom() {
+      conversation.scrollTop = conversation.scrollHeight;
     }
+
+    function addMessage(role, text, state = "") {
+      welcome?.remove();
+      const row = document.createElement("div");
+      row.className = `message-row ${role}`;
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = role === "assistant" ? "C" : "Y";
+      const bubble = document.createElement("div");
+      bubble.className = `bubble ${state}`;
+      bubble.textContent = text;
+      row.append(avatar, bubble);
+      conversation.append(row);
+      scrollToBottom();
+      return bubble;
+    }
+
+    for (const turn of history) {
+      if (turn && (turn.role === "user" || turn.role === "assistant") && turn.content) {
+        addMessage(turn.role, turn.content);
+      }
+    }
+
+    question.addEventListener("input", () => {
+      question.style.height = "auto";
+      question.style.height = `${Math.min(question.scrollHeight, 140)}px`;
+    });
+    question.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const question = input.value.trim();
-      if (!question) return;
-      input.value = "";
-      addMessage("user", question);
-      const pending = addMessage("assistant", "Searching the campus documents…");
-      history.push({ role: "user", content: question });
-      send.disabled = true;
+      const message = question.value.trim();
+      if (!message || button.disabled) return;
+      addMessage("user", message);
+      question.value = "";
+      question.style.height = "auto";
+      button.disabled = true;
+      const pending = addMessage("assistant", "Thinking…");
+      const controller = new AbortController();
+      const slowNotice = setTimeout(() => {
+        pending.textContent = "This is taking longer than usual. Still working…";
+      }, 20000);
+      const requestTimeout = setTimeout(() => controller.abort(), 240000);
       try {
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question, conversation_context: { recent_messages: history.slice(-8, -1) } }),
+          body: JSON.stringify({ question: message, history }),
+          signal: controller.signal,
         });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.detail || "The request failed.");
-        pending.textContent = data.answer;
-        history.push({ role: "assistant", content: data.answer });
+        if (!response.ok) throw new Error(data.detail || "Chat request failed.");
+        pending.textContent = data.answer || "I couldn't create an answer. Please try again.";
+        history = Array.isArray(data.history) ? data.history : history;
       } catch (error) {
-        pending.textContent = `Could not answer: ${error.message}`;
-        history.pop();
+        pending.textContent = error.name === "AbortError"
+          ? "The request timed out. Check the backend terminal for details, then try again."
+          : `Sorry, the request failed: ${error.message}`;
+        pending.classList.add("error");
       } finally {
-        send.disabled = false;
-        input.focus();
+        clearTimeout(slowNotice);
+        clearTimeout(requestTimeout);
+        button.disabled = false;
+        question.focus();
+        scrollToBottom();
       }
     });
   </script>

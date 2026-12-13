@@ -1,28 +1,6 @@
-# ─────────────────────────────────────────────────────────────
-#  CampusQuery RAG — Python Dependencies
-# ─────────────────────────────────────────────────────────────
-#  Install with:  pip install -r requirements.txt
-# ─────────────────────────────────────────────────────────────
-
-# ── Text processing ─────────────────────────────────────────
-langchain-core             # LangChain base classes (Document, messages, etc.)
-langchain-text-splitters   # Recursive text chunking
-
-# ── Embeddings ──────────────────────────────────────────────
-rank-bm25                   # BM25 keyword retrieval
-
-# ── Vector database ─────────────────────────────────────────
-qdrant-client>=1.10        # Qdrant Cloud Python client
-httpx                      # Hugging Face Inference API requests
-
-# ── LLM (answer generation) ────────────────────────────────
-langchain-groq             # LangChain ↔ Groq integration
-
-# ── Web interfaces ──────────────────────────────────────────
-fastapi                    # REST API framework
-uvicorn                    # ASGI server for FastAPI
-pydantic                   # Request/response validation
-python-multipart           # File upload support for FastAPI
-
-# ── Utilities ───────────────────────────────────────────────
-python-dotenv              # Load .env files into os.environ
+# Deployable vector search API.
+fastapi
+uvicorn
+pydantic
+python-dotenv
+qdrant-client>=1.10

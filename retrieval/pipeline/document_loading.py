@@ -65,10 +65,13 @@ class DoclingDocumentLoader:
         if not path.is_file():
             raise FileNotFoundError(f"Document not found: {path}")
 
+        print(f"[document_loading] Reading '{path.name}'.")
         result = self._converter.convert(str(path))
         document = result.document
         pages = getattr(document, "pages", None)
         page_numbers = sorted(pages) if isinstance(pages, dict) else []
+
+        # Keep the source fields on every page so they pass into each chunk.
         base_metadata: dict[str, Any] = {
             "source": str(path),
             "source_file": path.name,
@@ -78,6 +81,7 @@ class DoclingDocumentLoader:
         if page_numbers:
             for page_number in page_numbers:
                 try:
+                    # Export one page at a time to preserve its page number.
                     page_text = document.export_to_markdown(page_no=page_number).strip()
                 except (TypeError, ValueError):
                     page_documents = []
@@ -88,9 +92,18 @@ class DoclingDocumentLoader:
                         metadata={**base_metadata, "page_number": int(page_number)},
                     ))
         if page_documents:
+            print(
+                f"[document_loading] Extracted {len(page_documents)} page(s) "
+                f"from '{path.name}'."
+            )
             return page_documents
 
+        # Formats without page support are exported as one source document.
         text = document.export_to_markdown().strip()
         if not text:
             raise ValueError(f"Docling extracted no text from '{path.name}'.")
+        print(
+            f"[document_loading] Extracted {len(text):,} characters "
+            f"from '{path.name}'."
+        )
         return [Document(page_content=text, metadata=base_metadata)]
