@@ -1,0 +1,17 @@
+**
+!requirements.txt
+!tracing.py
+!config.py
+!guardrails.py
+!hybrid_search.py
+!main.py
+!static/
+static/*
+!static/index.html
+# Explicit exclusions in addition to the allowlist above.
+**/.env
+**/.env.*
+**/.git
+**/__pycache__
+**/venv
+**/.venv

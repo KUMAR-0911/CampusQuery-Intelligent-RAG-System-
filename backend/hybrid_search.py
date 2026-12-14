@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from typing import Any
 
+from tracing import traced
 from config import SearchConfig
 
 _RRF_K = 60
@@ -20,9 +21,9 @@ class HybridSearch:
     def __init__(self, config: SearchConfig, client: Any | None = None) -> None:
         if not config.qdrant_url or not config.qdrant_api_key:
             raise ValueError("QDRANT_URL and QDRANT_API_KEY are required.")
-        if not config.cloudflare_account_id or not config.cloudflare_api_token:
+        if not config.cloudflare_account_id or not config.embedding_token:
             raise ValueError(
-                "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in backend/.env."
+                "Set CLOUDFLARE_ACCOUNT_ID and an embedding or shared Cloudflare token."
             )
         self.config = config
         self.embedding_endpoint = (
@@ -36,6 +37,7 @@ class HybridSearch:
             client = QdrantClient(url=config.qdrant_url, api_key=config.qdrant_api_key)
         self.client = client
 
+    @traced("Hybrid retrieval", "retriever")
     def search(
         self,
         query: str,
@@ -93,6 +95,7 @@ class HybridSearch:
             )]
         )
 
+    @traced("Lexical retrieval", "chain")
     def _search_lexically(
         self,
         query: str,
@@ -143,6 +146,7 @@ class HybridSearch:
         return sum((1 + math.log(text.count(term))) for term in terms if term in text)
 
     @staticmethod
+    @traced("Rank fusion", "chain")
     def _reciprocal_rank_fusion(
         vector_points: list[Any], lexical_points: list[Any], limit: int
     ) -> list[dict[str, Any]]:
@@ -169,6 +173,7 @@ class HybridSearch:
             reverse=True,
         )[:limit]
 
+    @traced("Cloudflare embedding", "embedding")
     def _embed_query(self, query: str) -> list[float]:
         print("[search] Requesting embedding from Cloudflare.")
         request = Request(
@@ -177,16 +182,13 @@ class HybridSearch:
                 {"text": [f"{_QUERY_INSTRUCTION}{query}"], "pooling": "cls"}
             ).encode("utf-8"),
             headers={
-                "Authorization": f"Bearer {self.config.cloudflare_api_token}",
+                "Authorization": f"Bearer {self.config.embedding_token}",
                 "Content-Type": "application/json",
             },
             method="POST",
         )
         try:
-            with urlopen(
-                request,
-                timeout=self.config.cloudflare_request_timeout_seconds,
-            ) as response:
+            with urlopen(request, timeout=None) as response:
                 result = json.loads(response.read().decode("utf-8"))
             vector = [float(value) for value in result["result"]["data"][0]]
         except HTTPError as error:

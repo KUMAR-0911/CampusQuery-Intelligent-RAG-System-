@@ -4,3 +4,5 @@ uvicorn
 pydantic
 python-dotenv
 qdrant-client>=1.10
+
+langsmith==0.16.12

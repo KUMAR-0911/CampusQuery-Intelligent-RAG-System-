@@ -14,7 +14,8 @@ from urllib.request import Request, urlopen
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
-from guardrails import BLOCK, SCOPE, clean_chunks, referral, risky, student_reply
+from guardrails import BLOCK, clean_chunks, risky
+from tracing import traced
 from config import DEFAULT_CONFIG
 from hybrid_search import HybridSearch
 
@@ -70,16 +71,16 @@ def _plain_text(text: str) -> str:
 
 
 def _cloudflare_completion(
-    model: str, messages: list[dict[str, str]], max_tokens: int
+    model: str, messages: list[dict[str, str]], max_tokens: int, *, account_id: str, token: str
 ) -> str:
-    if not DEFAULT_CONFIG.cloudflare_account_id or not DEFAULT_CONFIG.cloudflare_api_token:
+    if not account_id or not token:
         raise ValueError(
-            "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in backend/.env."
+            "Cloudflare account ID or inference token missing."
         )
     print(f"[inference] Calling Cloudflare model {model}.")
     endpoint = (
         "https://api.cloudflare.com/client/v4/accounts/"
-        f"{DEFAULT_CONFIG.cloudflare_account_id}/ai/run/{model}"
+        f"{account_id}/ai/run/{model}"
     )
     request = Request(
         endpoint,
@@ -87,16 +88,13 @@ def _cloudflare_completion(
             {"messages": messages, "max_tokens": max_tokens, "temperature": 0}
         ).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {DEFAULT_CONFIG.cloudflare_api_token}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         },
         method="POST",
     )
     try:
-        with urlopen(
-            request,
-            timeout=DEFAULT_CONFIG.cloudflare_request_timeout_seconds,
-        ) as response:
+        with urlopen(request, timeout=None) as response:
             payload = json.loads(response.read().decode("utf-8"))
         answer = payload["result"]["response"]
     except HTTPError as error:
@@ -121,105 +119,31 @@ def _cloudflare_completion(
     return answer.strip()
 
 
-def _groq_completion(messages: list[dict[str, str]], max_tokens: int) -> str:
-    """Generate the user-facing answer with the configured Groq model."""
-    if not DEFAULT_CONFIG.groq_api_key:
-        raise ValueError("Set GROQ_API_KEY in backend/.env.")
-    print(f"[inference] Calling Groq model {DEFAULT_CONFIG.groq_model}.")
-    request = Request(
-        "https://api.groq.com/openai/v1/chat/completions",
-        data=json.dumps(
-            {
-                "model": DEFAULT_CONFIG.groq_model,
-                "messages": messages,
-                "max_completion_tokens": max_tokens,
-                "temperature": 0,
-                "reasoning_effort": "none",
-            }
-        ).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {DEFAULT_CONFIG.groq_api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "CampusQuery/1.0",
-        },
-        method="POST",
+@traced("Cloudflare answer", "llm")
+def _generate_answer(messages: list[dict[str, str]], max_tokens: int) -> str:
+    return _cloudflare_completion(
+        DEFAULT_CONFIG.answer_model, messages, max_tokens,
+        account_id=DEFAULT_CONFIG.answer_account_id, token=DEFAULT_CONFIG.answer_token,
     )
-    try:
-        with urlopen(
-            request,
-            timeout=DEFAULT_CONFIG.groq_request_timeout_seconds,
-        ) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        answer = payload["choices"][0]["message"]["content"]
-    except HTTPError as error:
-        try:
-            error_payload = json.loads(error.read().decode("utf-8"))
-            details = error_payload.get("error", {}).get("message", "")
-        except (json.JSONDecodeError, AttributeError, TypeError):
-            details = ""
-        detail_text = f": {details[:400]}" if details else ""
-        raise RuntimeError(
-            f"Groq chat request failed with HTTP {error.code}{detail_text}."
-        ) from error
-    except (URLError, KeyError, IndexError, TypeError, ValueError) as error:
-        raise RuntimeError("Groq returned an invalid chat response.") from error
-    if not isinstance(answer, str) or not answer.strip():
-        raise RuntimeError("Groq returned an empty chat response.")
-    print(f"[inference] Groq response received ({len(answer)} characters).")
-    return answer.strip()
 
 
+@traced("Guardrail", "chain")
 def _guardrail_check(text: str, *, stage: str) -> str:
-    """Check a user message or generated reply for privacy and safety."""
-    if risky(text):
+    if not DEFAULT_CONFIG.guardrail_prompt.strip() or not text.strip() or risky(text):
         return "BLOCK"
-    print(f"[guardrail] Checking {stage}.")
-    role = "User" if stage == "user message" else "Assistant"
     decision = _cloudflare_completion(
         DEFAULT_CONFIG.guardrail_model,
         [
-            {
-                "role": "user",
-                "content": (
-                    f"{DEFAULT_CONFIG.guardrail_prompt}\n\n"
-                    + json.dumps({"role": role, "message": text}, ensure_ascii=False)
-                ),
-            },
+            {"role": "system", "content": DEFAULT_CONFIG.guardrail_prompt},
+            {"role": "user", "content": json.dumps(
+                {"stage": stage, "message": text}, ensure_ascii=False
+            )},
         ],
-        max_tokens=16,
-    )
-    normalized = decision.strip().lower()
-    allowed = normalized == "safe"
-    print(f"[guardrail] {stage.capitalize()} decision: {'ALLOW' if allowed else 'BLOCK'}.")
-    return "ALLOW" if allowed else "BLOCK"
-
-
-def _scope(question: str, history: list[dict]) -> str:
-    if not question.strip() or risky(question) or any(risky(t["content"]) for t in history):
-        return "BLOCK"
-    payload = json.dumps({"history": history, "question": question}, ensure_ascii=False)
-    if _guardrail_check(payload, stage="user message") != "ALLOW":
-        return "BLOCK"
-    label = _groq_completion([
-        {"role": "system", "content": SCOPE},
-        {"role": "user", "content": payload},
-    ], 16).strip().upper()
-    return label if label in {"STUDY", "CAMPUS"} else "BLOCK"
-
-
-def _is_greeting(text: str) -> bool:
-    normalized = " ".join(re.sub(r"[!?,.]", " ", text.casefold()).split())
-    return bool(
-        re.fullmatch(
-            r"(?:(?:hi|hello|hey|howdy|greetings|namaste)"
-            r"(?:\s+(?:there|campusquery|assistant|everyone|all))?"
-            r"(?:\s+(?:how are you(?: doing)?|how's it going|what's up))?"
-            r"|good (?:morning|afternoon|evening)"
-            r"(?:\s+(?:there|campusquery|assistant|everyone|all))?"
-            r"|how are you(?: doing)?|how's it going|what's up(?: there)?)",
-            normalized,
-        )
-    )
+        max_tokens=16, account_id=DEFAULT_CONFIG.cloudflare_account_id,
+        token=DEFAULT_CONFIG.cloudflare_api_token,
+    ).strip().upper()
+    valid = {"STUDY", "CAMPUS", "GREETING"} if stage == "user message" else {"ALLOW"}
+    return decision if decision in valid else "BLOCK"
 
 
 @app.get("/")
@@ -259,11 +183,12 @@ def health() -> dict[str, str]:
 
 
 @app.post("/search")
+@traced("Search", "chain")
 def search(request: SearchRequest) -> dict[str, Any]:
     """Return the closest indexed chunks for a caller such as a Claude app."""
     try:
         print("[search] Search request received.")
-        if (request.source_file and risky(request.source_file)) or _scope(request.query, []) == "BLOCK":
+        if (request.source_file and risky(request.source_file)) or _guardrail_check(request.query, stage="user message") not in {"STUDY", "CAMPUS"}:
             raise HTTPException(status_code=403, detail=BLOCK)
         chunks = get_searcher().search(
             request.query,
@@ -286,6 +211,7 @@ def search(request: SearchRequest) -> dict[str, Any]:
 
 
 @app.post("/chat")
+@traced("Chat", "chain")
 def chat(request: ChatRequest) -> dict[str, Any]:
     """Check message safety, retrieve context, check the reply, and keep history."""
     print("[chat] Chat request received.")
@@ -294,10 +220,15 @@ def chat(request: ChatRequest) -> dict[str, Any]:
     history = history[-history_limit:] if history_limit else []
 
     try:
-        if any(risky(t["content"]) for t in history):
+        if not request.question.strip() or risky(request.question) or any(risky(t["content"]) for t in history):
             return {"allowed": False, "answer": BLOCK, "history": [],
                     "sources": [], "guardrail_decision": "BLOCK"}
-        if _is_greeting(request.question):
+        payload = json.dumps({"question": request.question, "history": history}, ensure_ascii=False)
+        decision = _guardrail_check(payload, stage="user message")
+        if decision == "BLOCK":
+            return {"allowed": False, "answer": BLOCK, "history": [],
+                    "sources": [], "guardrail_decision": "BLOCK"}
+        if decision == "GREETING":
             greeting = "Hello! What would you like to study or ask about college?"
             updated_history = [
                 *history,
@@ -314,16 +245,12 @@ def chat(request: ChatRequest) -> dict[str, Any]:
                 "sources": [],
                 "history": updated_history,
                 "guardrail_decision": "ALLOW",
-                "response_guardrail_decision": "ALLOW",
             }
 
-        scope = _scope(request.question, history)
-        if scope == "BLOCK":
-            return {"allowed": False, "answer": BLOCK, "history": [],
-                    "sources": [], "guardrail_decision": "BLOCK"}
-
+        if not DEFAULT_CONFIG.system_prompt.strip():
+            raise HTTPException(status_code=503, detail="Chat configuration incomplete.")
         chunks = []
-        if scope == "CAMPUS":
+        if decision == "CAMPUS":
             chunks = clean_chunks(get_searcher().search(request.question, top_k=request.top_k))
             _print_chunk_summaries(chunks, label="chat")
         context_parts = []
@@ -335,31 +262,19 @@ def chat(request: ChatRequest) -> dict[str, Any]:
                 citation += f", page {page}"
             context_parts.append(f"[{index}] {citation}\n{chunk['text']}")
 
-        human_message = (
-            f"Question:\n{request.question}\n\n"
-            "Retrieved campus document context:\n"
-            + ("\n\n".join(context_parts) if context_parts else "No matching documents were found.")
-        )
+        human_message = json.dumps({
+            "question": request.question, "category": decision, "evidence": context_parts,
+        }, ensure_ascii=False)
         messages = [
             {"role": "system", "content": DEFAULT_CONFIG.system_prompt},
             *history,
             {"role": "user", "content": human_message},
         ]
-        answer = referral(request.question)
-        response_allowed = True
-        if scope != "CAMPUS" or chunks:
-            raw = _groq_completion(messages, DEFAULT_CONFIG.answer_max_tokens)
-            response_allowed = not risky(raw)
-            if response_allowed:
-                answer = student_reply(_plain_text(raw), request.question)
-                if answer == referral(request.question):
-                    chunks = []
-                else:
-                    response_allowed = _guardrail_check(answer, stage="assistant reply") == "ALLOW"
-        if not response_allowed:
-            answer = referral(request.question, sensitive=True)
+        raw = _generate_answer(messages, DEFAULT_CONFIG.answer_max_tokens)
+        answer = _plain_text(raw)
+        if not answer or risky(raw):
+            answer = BLOCK
             chunks = []
-            print("[chat] Replaced the reply and withheld retrieved sources.")
 
         # Save this completed exchange and keep only the configured last N turns.
         updated_history = [
@@ -380,8 +295,9 @@ def chat(request: ChatRequest) -> dict[str, Any]:
             ],
             "history": updated_history,
             "guardrail_decision": "ALLOW",
-            "response_guardrail_decision": "ALLOW" if response_allowed else "BLOCK",
         }
+    except HTTPException:
+        raise
     except Exception as error:
         print("[error] Chat request failed; see server log for details.")
         logger.exception("Chat request failed")

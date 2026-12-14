@@ -238,30 +238,24 @@
       question.style.height = "auto";
       button.disabled = true;
       const pending = addMessage("assistant", "Thinking…");
-      const controller = new AbortController();
       const slowNotice = setTimeout(() => {
         pending.textContent = "This is taking longer than usual. Still working…";
       }, 20000);
-      const requestTimeout = setTimeout(() => controller.abort(), 240000);
       try {
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question: message, history }),
-          signal: controller.signal,
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || "Chat request failed.");
         pending.textContent = data.answer || "I couldn't create an answer. Please try again.";
         history = Array.isArray(data.history) ? data.history : history;
       } catch (error) {
-        pending.textContent = error.name === "AbortError"
-          ? "The request timed out. Check the backend terminal for details, then try again."
-          : `Sorry, the request failed: ${error.message}`;
+        pending.textContent = `Sorry, the request failed: ${error.message}`;
         pending.classList.add("error");
       } finally {
         clearTimeout(slowNotice);
-        clearTimeout(requestTimeout);
         button.disabled = false;
         question.focus();
         scrollToBottom();
