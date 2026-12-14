@@ -8,7 +8,7 @@ or the administration. Chat returns citation metadata only. Search returns
 screened document chunks. Model checks and pattern matching can miss sensitive
 data, so index only documents approved for sharing.
 
-Run the offline tests from this directory with `python -m unittest test_routing test_tracing`.
+Run the offline tests from this directory with `python -m unittest discover -s tests`.
 
 ## Tools and code
 

@@ -110,7 +110,7 @@ def main() -> None:
         if not os.getenv(name) or os.getenv(name, "").startswith("replace-")
     ]
     if missing:
-        raise SystemExit("Missing environment variable(s): " + ", ".join(missing) + ". Copy .env.example to .env and fill them in.")
+        raise SystemExit("Missing environment variable(s): " + ", ".join(missing) + ". Set them in evals/.env or the process environment.")
 
     dataset_name = os.getenv("LANGSMITH_DATASET_NAME", "campusquery-answer-relevance")
     experiment_prefix = os.getenv(

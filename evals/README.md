@@ -21,7 +21,7 @@ sees no retrieved passages, so an extra detail absent from the reference
 may still be true. This metric measures agreement with the supplied references.
 It cannot establish a hallucination rate or independently verify the sources.
 
-Run `python -m unittest test_reference_judge` for offline integration checks.
+Run `python -m unittest discover -s tests` from this directory for offline integration checks.
 
 ## Setup
 
@@ -33,7 +33,7 @@ Run `python -m unittest test_reference_judge` for offline integration checks.
    pip install -r requirements.txt
    ```
 
-2. `evals/.env` is the standalone pipeline configuration. It contains the copied Cloudflare, Qdrant, and answer-generation settings from `backend/.env`, plus the LangSmith settings. If setting up a fresh checkout, copy `.env.example` to `.env`, then fill in the placeholders. Do not commit `.env`.
+2. Create a local `evals/.env` with one `NAME=value` entry per line. Set `LANGSMITH_API_KEY`, `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `QDRANT_URL` and `QDRANT_API_KEY`. Use the same collection and embedding model as the indexing pipeline. Keep this file private.
 
 3. Run the evaluation directly from `evals`; the backend does not need to be running:
 
