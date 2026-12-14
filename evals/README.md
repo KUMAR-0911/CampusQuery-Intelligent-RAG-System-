@@ -21,8 +21,6 @@ sees no retrieved passages, so an extra detail absent from the reference
 may still be true. This metric measures agreement with the supplied references.
 It cannot establish a hallucination rate or independently verify the sources.
 
-Run `python -m unittest discover -s tests` from this directory for offline integration checks.
-
 ## Setup
 
 1. From this folder, create and activate the eval virtual environment, then install dependencies:
