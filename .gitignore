@@ -1,0 +1,30 @@
+# Local credentials and environments
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.campus/
+
+# Python caches and build output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Test reports and logs
+.coverage
+.coverage.*
+htmlcov/
+*.log
+
+# Local tooling and deployment
+.vercel/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
