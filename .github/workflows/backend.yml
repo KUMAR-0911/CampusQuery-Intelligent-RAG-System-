@@ -1,0 +1,54 @@
+name: Backend CI/CD
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build backend
+        run: docker build -t campusquery:ci ./backend
+      - name: Check dependencies and container health
+        run: |
+          docker run --rm campusquery:ci python -m pip check
+          docker run -d --name backend --health-interval=2s --health-retries=15 campusquery:ci
+          trap 'docker logs backend; docker rm -f backend' EXIT
+          for attempt in {1..30}; do
+            case "$(docker inspect --format '{{.State.Health.Status}}' backend)" in
+              healthy) exit 0 ;;
+              unhealthy) exit 1 ;;
+            esac
+            sleep 2
+          done
+          exit 1
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish tested backend to Docker Hub
+        if: github.event_name == 'push'
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_REPOSITORY || 'yallakumar/campusquery' }}
+        run: |
+          docker tag campusquery:ci "$IMAGE:$GITHUB_SHA"
+          docker tag campusquery:ci "$IMAGE:latest"
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+

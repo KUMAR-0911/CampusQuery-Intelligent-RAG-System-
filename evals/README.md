@@ -1,29 +1,19 @@
-# CampusQuery reference answer evaluation
+# CampusQuery answer relevance evaluation
 
-This evaluation owns its RAG run and does not call or start the backend. For each dataset question, LangSmith creates an experiment run; the eval target then creates a Cloudflare BGE query embedding, retrieves dense and lexical Qdrant candidates, combines their rankings with reciprocal rank fusion (RRF), and generates an answer with Groq Qwen. A separate Groq GPT-OSS 120B judge compares the generated answer with the dataset reference for each question. LangSmith stores the answer, judge score, and traces.
+This standalone pipeline sends each test question to CampusQuery, then uses Groq's GPT-OSS 120B model for one check: answer relevance. LangSmith runs the evaluator and records the score in each experiment under **Datasets & Experiments**.
 
-The eval path intentionally does not run guardrails or call the backend. It has its own copied configuration in `evals/.env`; backend code and backend guardrails are left unchanged. The same `GROQ_API_KEY` is used for Qwen answer generation and the GPT-OSS 120B reference judge. A shared limiter spaces every Groq request by at least `GROQ_MIN_REQUEST_INTERVAL_SECONDS` (20 seconds by default), including the answer-to-judge transition and retries. The `openai/` prefix in `GROQ_JUDGE_MODEL=openai/gpt-oss-120b` is part of the Groq model ID; no OpenAI API key is used.
+## What gets evaluated
 
-## Reading the score
+The system under test is the answer returned by the local CampusQuery `/chat` endpoint. Its answer model is configured in `backend/.env` as `GROQ_MODEL` (default: `qwen/qwen3.8-27b`). The relevance judge is configured by `GROQ_JUDGE_MODEL` (default: `openai/gpt-oss-120b`). Both use `GROQ_API_KEY`. The `openai/` prefix is part of the model ID; requests go to Groq and do not use an OpenAI API key.
 
-New experiments include `reference-v1` in their names. In LangSmith, read
-`reference_match_pct` on a 0 to 100 scale. The judge estimates how much of
-the requested reference information the answer conveys correctly. It accepts
-paraphrases and penalizes omissions, contradictions and unsupported material
-claims. Feedback comments explain the judge's underlying fraction, which the
-runner multiplies by 100. Legacy binary scores are separate.
+For each example, the runner sends the question to `/chat` with empty conversation history. It sends the question and generated answer to the Groq judge for a binary relevance result. LangSmith stores that result. Reference answers remain in the dataset for human review; they are not passed to the relevance judge. The example category is not sent to the judge. The examples cover the current overview, placement, discipline, and sports text documents, plus questions whose answers are not in those documents. The placement cases use realistic student scenarios and policy questions.
 
-The runner reports the arithmetic mean of valid percentages and the number
-graded. Check all 88 questions received scores before reporting a full result.
-Missing inputs and invalid scores are evaluation errors. Review examples
-manually, especially refusals, partial answers and high scores. The judge
-sees no retrieved passages, so an extra detail absent from the reference
-may still be true. This metric measures agreement with the supplied references.
-It cannot establish a hallucination rate or independently verify the sources.
+The relevance score checks whether the answer addresses the question. It does not compare the answer with the reference answer or verify grounding in the actual retrieved chunks.
 
 ## Setup
 
-1. From this folder, create and activate the eval virtual environment, then install dependencies:
+1. Start the CampusQuery backend, normally at `http://127.0.0.1:8000`.
+2. From this folder, create and activate a virtual environment if desired, then install dependencies:
 
    ```powershell
    python -m venv .venv
@@ -31,14 +21,13 @@ It cannot establish a hallucination rate or independently verify the sources.
    pip install -r requirements.txt
    ```
 
-2. Create a local `evals/.env` with one `NAME=value` entry per line. Set `LANGSMITH_API_KEY`, `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `QDRANT_URL` and `QDRANT_API_KEY`. Use the same collection and embedding model as the indexing pipeline. Keep this file private.
-
-3. Run the evaluation directly from `evals`; the backend does not need to be running:
+3. Copy `.env.example` to `.env` and provide a fresh `LANGSMITH_API_KEY`. The runner reads `GROQ_API_KEY` from this file or reuses it from `backend/.env`. Never commit either `.env` file.
+4. Run the evaluation:
 
    ```powershell
    python run_eval.py
    ```
 
-The runner creates or reuses the LangSmith dataset, adds any missing questions, and starts a new experiment. It runs with concurrency one to keep free-tier request volume low. Default timeouts are 1,800 seconds for one full agent target, 300 seconds per Cloudflare, Qdrant, answer Groq, and judge Groq request. Transient provider and network errors retry up to three attempts. Retries use exponential backoff or the provider's `Retry-After`, capped at 300 seconds. After each judge call, the runner prints its reference match percentage; LangSmith stores that feedback in the experiment. Leave the run to finish before reviewing all 88 rows. These limits allow slow free-tier responses time to finish; they cannot restore exhausted credits or bypass provider quotas.
+The script creates or reuses the named LangSmith dataset, adds missing examples without duplicating existing ones, calls the local `/chat` endpoint, and creates a new LangSmith experiment using `LANGSMITH_EXPERIMENT_PREFIX`. It makes one Groq GPT-OSS 120B judge call per completed example. The full CampusQuery request allows 900 seconds by default because it can make several sequential provider requests; override it with `CAMPUSQUERY_REQUEST_TIMEOUT_SECONDS` if needed. Groq answer and judge requests and Cloudflare guardrail/embedding requests allow 180 seconds each by default, configured separately in their `.env` files. Concurrency is set to one to keep request volume low. Transient backend, Groq judge, and dataset network/rate-limit errors retry up to three total attempts per call. SDK retries are disabled so the configured attempt limit is respected. Retries honor `Retry-After` when supplied, capped at 120 seconds; otherwise they use exponential backoff capped at 120 seconds. This allows more time for slow responses and retries temporary failures; it cannot restore exhausted credits or bypass provider quotas. If an execution is interrupted, rerun it; dataset synchronization is idempotent.
 
-Cloudflare embeddings use `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_EMBEDDING_MODEL`. Qdrant uses `QDRANT_URL`, `QDRANT_API_KEY`, and `QDRANT_COLLECTION`. Both Groq stages use `GROQ_API_KEY`; answer and judge models are selected with `GROQ_MODEL` and `GROQ_JUDGE_MODEL`. LangSmith records the experiment using `LANGSMITH_API_KEY`.
+Groq API calls use the allowance or credits on your Groq account. LangSmith stores the evaluation result but does not provide model inference for this judge.

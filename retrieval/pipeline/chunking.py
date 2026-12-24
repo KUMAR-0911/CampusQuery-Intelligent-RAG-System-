@@ -1,5 +1,5 @@
 """
-chunking.py — Split source documents directly into smaller pieces for embedding.
+chunking.py — Split cleaned documents into smaller pieces for embedding.
 
 WHY CHUNK?
 ----------
@@ -25,8 +25,6 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from config import RetrievalConfig
 
-_CHARS_PER_TOKEN = 4
-
 
 def build_text_splitter(config: RetrievalConfig) -> RecursiveCharacterTextSplitter:
     """Create a text splitter configured with the project's chunk settings.
@@ -37,15 +35,14 @@ def build_text_splitter(config: RetrievalConfig) -> RecursiveCharacterTextSplitt
     Returns:
         A ready-to-use RecursiveCharacterTextSplitter.
     """
-    # The splitter counts characters, so convert token targets to an estimate.
-    char_chunk_size = config.chunk_size * _CHARS_PER_TOKEN
-    char_overlap = config.chunk_overlap * _CHARS_PER_TOKEN
+    # Approximate: 1 token ≈ 4 characters.
+    char_chunk_size = config.chunk_size 
+    char_overlap    = config.chunk_overlap
 
     print(
-        f"[chunking] Character limit = {char_chunk_size} "
-        f"(about {config.chunk_size} tokens); "
-        f"overlap = {char_overlap} characters "
-        f"(about {config.chunk_overlap} tokens)."
+        f"[chunking] Chunk size = {config.chunk_size} tokens "
+        f"(≈{char_chunk_size} chars), "
+        f"overlap = {config.chunk_overlap} tokens."
     )
 
     return RecursiveCharacterTextSplitter(
@@ -66,7 +63,7 @@ def chunk_text_documents(
     plus a `split_index` field showing its position within the source.
 
     Args:
-        documents: Extracted source pages to split.
+        documents: Cleaned documents to split.
         config:    Application configuration (used to build a default splitter).
         splitter:  Optional pre-built splitter (avoids re-creating one).
 
